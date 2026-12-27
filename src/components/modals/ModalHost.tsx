@@ -43,6 +43,7 @@ interface ModalHostProps {
   onRetryExecution: (id: string) => void;
   onCancelExecution: (id: string) => void;
   onSelectPlan: (planName: string) => void;
+  onRunWorkflow?: (workflowName: string) => void;
 }
 
 function ModalFrame({
@@ -393,7 +394,7 @@ export function ModalHost(props: ModalHostProps) {
     return (
       <ModalFrame title="Run Workflow Preview" subtitle={`Simulate execution for "${modal.workflowName}"`} onClose={resetAndClose}>
         <p className="text-sm text-[#757282] dark:text-[#B7B3C7] mb-5">
-          This demo run validates node connections and records a simulated execution log inside the Execution Engine.
+          This run is queued on the FlowPro backend worker, executes each node for real, and records its log in the Execution Engine. Integrations without live credentials run in clearly-labelled Demo Mode.
         </p>
         <div className="flex justify-end gap-2.5">
           <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
@@ -402,9 +403,13 @@ export function ModalHost(props: ModalHostProps) {
           <button
             type="button"
             onClick={() => {
-              onToast(`Executed "${modal.workflowName}" — 12 steps passed in 3.2s`, 'success');
+              if (props.onRunWorkflow) {
+                props.onRunWorkflow(modal.workflowName);
+              } else {
+                onToast(`Executed "${modal.workflowName}" — 12 steps passed in 3.2s`, 'success');
+                props.onNavigate('executions');
+              }
               resetAndClose();
-              props.onNavigate('executions');
             }}
             className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer"
           >

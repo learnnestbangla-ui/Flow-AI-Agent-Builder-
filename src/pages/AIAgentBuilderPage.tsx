@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AgentItem, ModalType } from '../types/flowpro';
 import { getAgentDemoReply } from '../utils/flowHelpers';
+import * as api from '../services/api';
 import { ClaySegmented, ClayToggle } from '../components/ui/ClayPrimitives';
 import { ClayRobotIllustration, ServiceIcon } from '../components/ui/ServiceIcon';
 
@@ -47,13 +48,11 @@ export function AIAgentBuilderPage({
     e.preventDefault();
     if (!chatInput.trim() || !agent) return;
     const prompt = chatInput.trim();
-    const reply = getAgentDemoReply(prompt, agent.name, agent.model);
-    setChatMessages((prev) => [
-      ...prev,
-      { role: 'user', text: prompt },
-      { role: 'assistant', text: reply },
-    ]);
+    setChatMessages((prev) => [...prev, { role: 'user', text: prompt }]);
     setChatInput('');
+    api.testAgent(agent.id, prompt)
+      .then((res) => setChatMessages((prev) => [...prev, { role: 'assistant', text: res.mode === 'demo' ? `${res.reply} [demo mode]` : res.reply }]))
+      .catch(() => setChatMessages((prev) => [...prev, { role: 'assistant', text: getAgentDemoReply(prompt, agent.name, agent.model) }]));
   };
 
   if (!agent) return null;

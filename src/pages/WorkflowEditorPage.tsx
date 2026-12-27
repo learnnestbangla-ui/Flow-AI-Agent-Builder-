@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   addEdge,
   Background,
@@ -30,10 +30,13 @@ import {
   X,
 } from 'lucide-react';
 import { NODE_LIBRARY } from '../data/mockData';
+import * as api from '../services/api';
 import type { ModalType, NodeLibraryItem, WorkflowItem } from '../types/flowpro';
 import { ServiceIcon } from '../components/ui/ServiceIcon';
 
 interface FlowNodeData extends Record<string, unknown> {
+  nodeType?: string;
+  config?: Record<string, unknown>;
   label: string;
   subtitle: string;
   iconKey: string;
@@ -90,25 +93,25 @@ const DEFAULT_NODES: Node<FlowNodeData>[] = [
     id: 'gmail-1',
     type: 'clayNode',
     position: { x: 40, y: 40 },
-    data: { label: 'Gmail', subtitle: 'Trigger', iconKey: 'gmail', bg: '#FDECEB', accent: '#39B980', category: 'triggers' },
+    data: { label: 'Gmail', subtitle: 'Trigger', iconKey: 'gmail', bg: '#FDECEB', accent: '#39B980', category: 'triggers', nodeType: 'n-gmail-trig' },
   },
   {
     id: 'agent-1',
     type: 'clayNode',
     position: { x: 310, y: 40 },
-    data: { label: 'AI Agent', subtitle: '(Analyze)', iconKey: 'openai', bg: '#E8F7F2', accent: '#8950F5', category: 'ai' },
+    data: { label: 'AI Agent', subtitle: '(Analyze)', iconKey: 'openai', bg: '#E8F7F2', accent: '#8950F5', category: 'ai', nodeType: 'n-ai-agent' },
   },
   {
     id: 'sheets-1',
     type: 'clayNode',
     position: { x: 40, y: 230 },
-    data: { label: 'Google Sheets', subtitle: '(Add Row)', iconKey: 'sheets', bg: '#E8F8F0', accent: '#438CEB', category: 'actions' },
+    data: { label: 'Google Sheets', subtitle: '(Add Row)', iconKey: 'sheets', bg: '#E8F8F0', accent: '#438CEB', category: 'actions', nodeType: 'n-sheets' },
   },
   {
     id: 'telegram-1',
     type: 'clayNode',
     position: { x: 310, y: 230 },
-    data: { label: 'Telegram', subtitle: '(Send Message)', iconKey: 'telegram', bg: '#E6F5FD', accent: '#229ED9', category: 'actions' },
+    data: { label: 'Telegram', subtitle: '(Send Message)', iconKey: 'telegram', bg: '#E6F5FD', accent: '#229ED9', category: 'actions', nodeType: 'n-telegram-msg' },
   },
 ];
 
@@ -162,6 +165,57 @@ export function WorkflowEditorPage({
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
 
+  const inferNodeType = (n: (typeof nodes)[number]): string => {
+    if (n.data.nodeType && n.data.nodeType !== 'clayNode') return n.data.nodeType;
+    if (n.type && n.type !== 'clayNode') return n.type;
+    const byLabel = NODE_LIBRARY.find((i) => i.name.toLowerCase() === n.data.label.toLowerCase());
+    if (byLabel) return byLabel.id;
+    const byIcon = NODE_LIBRARY.find((i) => i.iconKey === n.data.iconKey);
+    return byIcon?.id ?? 'n-custom';
+  };
+
+  const buildDefinition = () => ({
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      type: inferNodeType(n),
+      position: n.position,
+      data: { label: n.data.label, subtitle: n.data.subtitle, iconKey: n.data.iconKey, bg: n.data.bg, accent: n.data.accent, category: n.data.category },
+      config: (n.data.config ?? {}) as Record<string, unknown>,
+    })),
+    edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined, label: e.label })),
+  });
+
+  const handleSave = async (showModal = true): Promise<boolean> => {
+    if (!workflow) return false;
+    const definition = buildDefinition();
+    const persist = () => api.patchWorkflow(workflow.id, { name: title, definition });
+    try {
+      await persist();
+    } catch {
+      try { await api.createWorkflow(title, workflow.description ?? ''); } catch { /* offline */ }
+      try { await persist(); } catch {
+        onToast('Backend unreachable — changes kept locally only', 'error');
+        return false;
+      }
+    }
+    if (showModal) onOpenModal({ type: 'success', title: 'Success!', message: 'Workflow saved to the FlowPro backend.' });
+    else onToast('Workflow saved', 'success');
+    return true;
+  };
+
+  useEffect(() => {
+    setTitle(workflow?.name ?? 'My Workflow');
+    if (!workflow) return;
+    api.getWorkflow(workflow.id).then((w) => {
+      const def = w?.definition;
+      if (def?.nodes?.length) {
+        setNodes(def.nodes.map((n: any) => ({ id: n.id, type: 'clayNode', position: n.position ?? { x: 40, y: 40 }, data: { ...(n.data ?? {}), nodeType: n.type, config: n.config ?? {} } })));
+        setEdges((def.edges ?? []).map((e: any) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle, label: e.label, animated: true, style: { stroke: '#8950F5', strokeWidth: 2.6 } })));
+      }
+    }).catch(() => { /* keep sample canvas offline */ });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workflow?.id]);
+
   const pushSnapshot = useCallback(() => {
     setHistoryStack((h) => [...h.slice(-15), { nodes, edges }]);
     setRedoStack([]);
@@ -196,6 +250,7 @@ export function WorkflowEditorPage({
         y: 160 + ((nodes.length * 36) % 220),
       },
       data: {
+        nodeType: item.id,
         label: item.name,
         subtitle: item.subtitle,
         iconKey: item.iconKey,
@@ -333,20 +388,14 @@ export function WorkflowEditorPage({
           </button>
           <button
             type="button"
-            onClick={() => onOpenModal({ type: 'run-workflow', workflowName: title })}
+            onClick={async () => { await handleSave(false); onOpenModal({ type: 'run-workflow', workflowName: title }); }}
             className="clay-btn-secondary px-3.5 h-9 text-xs font-bold flex items-center gap-1.5 text-[#269E6B] cursor-pointer"
           >
             <Play size={14} fill="currentColor" /> Run
           </button>
           <button
             type="button"
-            onClick={() =>
-              onOpenModal({
-                type: 'success',
-                title: 'Success!',
-                message: 'Workflow saved successfully.',
-              })
-            }
+onClick={() => void handleSave(true)}
             className="clay-btn-primary px-4 h-9 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Save size={14} /> Save
@@ -532,7 +581,13 @@ export function WorkflowEditorPage({
                   <label className="block text-[11.5px] font-bold mb-1">JSON Parameters</label>
                   <textarea
                     rows={5}
-                    defaultValue={`{\n  "retryOnFail": true,\n  "timeoutMs": 15000,\n  "output": "json"\n}`}
+                    defaultValue={JSON.stringify(selectedNode.data.config ?? { retryOnFail: true, timeoutMs: 15000, output: 'json' }, null, 2)}
+                    onBlur={(e) => {
+                      try {
+                        const parsed = JSON.parse(e.target.value || '{}');
+                        setNodes((ns) => ns.map((n) => (n.id === selectedNode.id ? { ...n, data: { ...n.data, config: parsed } } : n)));
+                      } catch { onToast('Invalid JSON parameters', 'error'); }
+                    }}
                     className="clay-input w-full p-3 text-[11px] font-mono resize-none"
                   />
                 </div>
