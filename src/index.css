@@ -1,0 +1,371 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --fp-bg: #FFFFFF;
+  --fp-bg-secondary: #F8F7FB;
+  --fp-surface: #FFFFFF;
+  --fp-surface-tint: #F5F2FD;
+  --fp-text: #24232B;
+  --fp-text-secondary: #757282;
+  --fp-text-muted: #92909D;
+  --fp-border: #ECEAF1;
+  --fp-primary: #8950F5;
+  --fp-primary-deep: #7040E8;
+  --fp-primary-light: #F0E9FF;
+  --fp-green: #39B980;
+  --fp-blue: #438CEB;
+  --fp-yellow: #F2C94C;
+  --fp-red: #EC5A65;
+
+  --clay-shadow:
+    0 14px 30px -10px rgba(112, 64, 232, 0.13),
+    0 4px 12px -2px rgba(36, 35, 43, 0.045),
+    inset 0 2px 3px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 5px rgba(137, 80, 245, 0.055);
+  --clay-shadow-sm:
+    0 8px 18px -6px rgba(112, 64, 232, 0.11),
+    0 2px 6px -1px rgba(36, 35, 43, 0.04),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.95),
+    inset 0 -1.5px 4px rgba(137, 80, 245, 0.05);
+  --clay-shadow-lg:
+    0 22px 46px -14px rgba(112, 64, 232, 0.2),
+    0 8px 20px -4px rgba(36, 35, 43, 0.07),
+    inset 0 2px 4px rgba(255, 255, 255, 0.98),
+    inset 0 -3px 7px rgba(137, 80, 245, 0.06);
+  --clay-inset:
+    inset 0 2.5px 6px rgba(55, 46, 84, 0.065),
+    inset 0 -1.5px 3px rgba(255, 255, 255, 0.92);
+  --clay-btn-primary:
+    0 10px 22px -6px rgba(137, 80, 245, 0.46),
+    0 3px 8px -2px rgba(112, 64, 232, 0.24),
+    inset 0 2px 2px rgba(255, 255, 255, 0.42),
+    inset 0 -3px 6px rgba(74, 31, 180, 0.28);
+  --clay-btn-primary-hover:
+    0 14px 28px -7px rgba(137, 80, 245, 0.56),
+    0 5px 12px -2px rgba(112, 64, 232, 0.3),
+    inset 0 2px 3px rgba(255, 255, 255, 0.48),
+    inset 0 -3px 6px rgba(74, 31, 180, 0.28);
+  --clay-btn-secondary:
+    0 6px 14px -4px rgba(112, 64, 232, 0.1),
+    0 2px 5px -1px rgba(36, 35, 43, 0.045),
+    inset 0 2px 2px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 4px rgba(137, 80, 245, 0.06);
+}
+
+.dark {
+  --fp-bg: #111019;
+  --fp-bg-secondary: #171522;
+  --fp-surface: #1C1A29;
+  --fp-surface-tint: #231F36;
+  --fp-text: #F4F2FA;
+  --fp-text-secondary: #B7B3C7;
+  --fp-text-muted: #8E89A1;
+  --fp-border: #2C283E;
+  --fp-primary-light: #2A2147;
+
+  --clay-shadow:
+    0 16px 32px -10px rgba(0, 0, 0, 0.55),
+    0 4px 12px -2px rgba(0, 0, 0, 0.32),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.07),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.35);
+  --clay-shadow-sm:
+    0 8px 18px -6px rgba(0, 0, 0, 0.48),
+    0 2px 6px -1px rgba(0, 0, 0, 0.28),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.07),
+    inset 0 -1.5px 4px rgba(0, 0, 0, 0.3);
+  --clay-shadow-lg:
+    0 24px 50px -12px rgba(0, 0, 0, 0.65),
+    0 8px 20px -4px rgba(0, 0, 0, 0.4),
+    inset 0 1.5px 3px rgba(255, 255, 255, 0.08),
+    inset 0 -3px 7px rgba(0, 0, 0, 0.38);
+  --clay-inset:
+    inset 0 2.5px 7px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.05);
+  --clay-btn-secondary:
+    0 6px 14px -4px rgba(0, 0, 0, 0.45),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.08),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.32);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--fp-bg);
+    color: var(--fp-text);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+/* 100% Claymorphism utility classes */
+.clay-card {
+  background-color: var(--fp-surface);
+  border: 1px solid var(--fp-border);
+  border-radius: 22px;
+  box-shadow: var(--clay-shadow);
+}
+
+.clay-card-sm {
+  background-color: var(--fp-surface);
+  border: 1px solid var(--fp-border);
+  border-radius: 18px;
+  box-shadow: var(--clay-shadow-sm);
+}
+
+.clay-card-lg {
+  background-color: var(--fp-surface);
+  border: 1px solid var(--fp-border);
+  border-radius: 24px;
+  box-shadow: var(--clay-shadow-lg);
+}
+
+.clay-banner {
+  background: linear-gradient(135deg, #F3EEFF 0%, #EAE2FE 100%);
+  border: 1px solid #E5DAFE;
+  border-radius: 22px;
+  box-shadow:
+    0 12px 26px -10px rgba(137, 80, 245, 0.2),
+    inset 0 2px 4px rgba(255, 255, 255, 0.9),
+    inset 0 -3px 6px rgba(137, 80, 245, 0.08);
+}
+
+.dark .clay-banner {
+  background: linear-gradient(135deg, #2B214B 0%, #221A3C 100%);
+  border: 1px solid #3B2D66;
+  box-shadow:
+    0 12px 26px -10px rgba(0, 0, 0, 0.5),
+    inset 0 1.5px 3px rgba(255, 255, 255, 0.08),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.35);
+}
+
+.clay-inset {
+  background-color: var(--fp-bg-secondary);
+  border: 1px solid var(--fp-border);
+  border-radius: 14px;
+  box-shadow: var(--clay-inset);
+}
+
+.clay-input {
+  background-color: var(--fp-bg-secondary);
+  border: 1px solid var(--fp-border);
+  border-radius: 14px;
+  color: var(--fp-text);
+  box-shadow: var(--clay-inset);
+  transition: box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.clay-input:focus {
+  outline: none;
+  border-color: #8950F5;
+  box-shadow:
+    var(--clay-inset),
+    0 0 0 3px rgba(137, 80, 245, 0.16);
+}
+
+.clay-btn-primary {
+  background: linear-gradient(145deg, #9B6AFF 0%, #8950F5 52%, #7040E8 100%);
+  color: #FFFFFF;
+  border-radius: 14px;
+  box-shadow: var(--clay-btn-primary);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms ease;
+}
+
+.clay-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--clay-btn-primary-hover);
+  filter: brightness(1.03);
+}
+
+.clay-btn-primary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.clay-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.clay-btn-secondary {
+  background-color: var(--fp-surface);
+  color: var(--fp-text);
+  border: 1px solid var(--fp-border);
+  border-radius: 14px;
+  box-shadow: var(--clay-btn-secondary);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+}
+
+.clay-btn-secondary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background-color: var(--fp-surface-tint);
+}
+
+.clay-btn-secondary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.clay-btn-danger {
+  background: linear-gradient(145deg, #F5717B 0%, #EC5A65 60%, #D9414D 100%);
+  color: #FFFFFF;
+  border-radius: 14px;
+  box-shadow:
+    0 10px 20px -6px rgba(236, 90, 101, 0.44),
+    inset 0 2px 2px rgba(255, 255, 255, 0.38),
+    inset 0 -3px 6px rgba(155, 28, 39, 0.25);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms ease;
+}
+
+.clay-btn-danger:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.03);
+}
+
+.clay-btn-danger:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.clay-icon-tile {
+  border-radius: 16px;
+  box-shadow:
+    0 8px 16px -6px rgba(112, 64, 232, 0.14),
+    inset 0 2px 3px rgba(255, 255, 255, 0.85),
+    inset 0 -2px 5px rgba(36, 35, 43, 0.06);
+}
+
+.dark .clay-icon-tile {
+  box-shadow:
+    0 8px 16px -6px rgba(0, 0, 0, 0.45),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.1),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.32);
+}
+
+.clay-bolt-tile {
+  background: linear-gradient(145deg, #B28CFF 0%, #8950F5 58%, #6D3CE3 100%);
+  border-radius: 24px;
+  box-shadow:
+    0 18px 34px -10px rgba(137, 80, 245, 0.48),
+    0 6px 14px -4px rgba(112, 64, 232, 0.28),
+    inset 0 3px 5px rgba(255, 255, 255, 0.52),
+    inset 0 -5px 10px rgba(74, 31, 180, 0.32);
+}
+
+.clay-nav-active {
+  background: linear-gradient(145deg, #9866FF 0%, #8950F5 55%, #7040E8 100%);
+  color: #FFFFFF;
+  box-shadow:
+    0 10px 20px -7px rgba(137, 80, 245, 0.52),
+    inset 0 2px 2px rgba(255, 255, 255, 0.38),
+    inset 0 -2px 5px rgba(74, 31, 180, 0.26);
+}
+
+.clay-toggle-track {
+  box-shadow:
+    inset 0 2px 5px rgba(36, 35, 43, 0.18),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.3);
+}
+
+.clay-toggle-thumb {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F4F2F8 100%);
+  box-shadow:
+    0 3px 7px rgba(36, 35, 43, 0.2),
+    inset 0 1px 2px rgba(255, 255, 255, 1);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(137, 80, 245, 0.2);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(137, 80, 245, 0.36);
+}
+
+/* React Flow overrides for Claymorphism look */
+.react-flow__node {
+  border-radius: 20px;
+}
+
+.react-flow__handle {
+  width: 12px !important;
+  height: 12px !important;
+  border: 2px solid #FFFFFF !important;
+  box-shadow: 0 2px 6px rgba(112, 64, 232, 0.32) !important;
+}
+
+.react-flow__minimap {
+  border-radius: 16px !important;
+  overflow: hidden !important;
+  border: 1px solid var(--fp-border) !important;
+  box-shadow: var(--clay-shadow-sm) !important;
+  background: var(--fp-surface) !important;
+}
+
+.react-flow__controls {
+  border-radius: 14px !important;
+  overflow: hidden !important;
+  border: 1px solid var(--fp-border) !important;
+  box-shadow: var(--clay-shadow-sm) !important;
+  background: var(--fp-surface) !important;
+}
+
+.react-flow__controls-button {
+  background: var(--fp-surface) !important;
+  border-bottom: 1px solid var(--fp-border) !important;
+  color: var(--fp-text) !important;
+  fill: var(--fp-text) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--fp-primary-light) !important;
+}
+
+.clay-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--fp-bg-secondary);
+  box-shadow: var(--clay-inset);
+}
+
+.clay-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #9B6AFF 0%, #8950F5 60%, #7040E8 100%);
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 4px 10px rgba(137, 80, 245, 0.42);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

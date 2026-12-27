@@ -1,0 +1,6 @@
+{
+  "name": "FlowPro",
+  "description": "Visual Automation and AI Agent Platform UI/UX studio crafted in soft 100% Claymorphism.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
