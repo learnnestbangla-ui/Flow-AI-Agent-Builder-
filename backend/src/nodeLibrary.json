@@ -1,0 +1,946 @@
+[
+  {
+    "id": "n-webhook",
+    "name": "Webhook",
+    "subtitle": "HTTP trigger listener",
+    "category": "triggers",
+    "iconKey": "webhook",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Starts a workflow immediately when an external service sends a POST, GET, or PUT request.",
+    "inputs": [],
+    "outputs": [
+      "headers",
+      "body",
+      "query"
+    ],
+    "configFields": [
+      {
+        "key": "method",
+        "label": "HTTP Method",
+        "type": "select",
+        "defaultValue": "POST",
+        "options": [
+          "POST",
+          "GET",
+          "PUT",
+          "DELETE"
+        ]
+      },
+      {
+        "key": "path",
+        "label": "Webhook Path",
+        "type": "text",
+        "defaultValue": "/hooks/flowpro-demo"
+      },
+      {
+        "key": "verify",
+        "label": "Verify Signature",
+        "type": "toggle",
+        "defaultValue": "true"
+      }
+    ],
+    "favorite": true,
+    "recent": true
+  },
+  {
+    "id": "n-schedule",
+    "name": "Schedule",
+    "subtitle": "Cron & interval timer",
+    "category": "triggers",
+    "iconKey": "schedule",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Triggers your automation automatically on a recurring cron expression or interval.",
+    "inputs": [],
+    "outputs": [
+      "timestamp",
+      "runIndex"
+    ],
+    "configFields": [
+      {
+        "key": "interval",
+        "label": "Frequency",
+        "type": "select",
+        "defaultValue": "Every hour",
+        "options": [
+          "Every 5m",
+          "Every hour",
+          "Daily at 9am",
+          "Weekly"
+        ]
+      },
+      {
+        "key": "timezone",
+        "label": "Timezone",
+        "type": "text",
+        "defaultValue": "Asia/Dhaka"
+      }
+    ],
+    "recent": true
+  },
+  {
+    "id": "n-gmail-trig",
+    "name": "Gmail Trigger",
+    "subtitle": "Watch incoming emails",
+    "category": "triggers",
+    "iconKey": "gmail",
+    "color": "#EA4335",
+    "bg": "#FDECEB",
+    "description": "Monitors your Gmail inbox or specific labels and emits new email payloads.",
+    "inputs": [],
+    "outputs": [
+      "from",
+      "subject",
+      "body",
+      "attachments"
+    ],
+    "configFields": [
+      {
+        "key": "label",
+        "label": "Inbox Label",
+        "type": "text",
+        "defaultValue": "INBOX"
+      },
+      {
+        "key": "unreadOnly",
+        "label": "Unread Only",
+        "type": "toggle",
+        "defaultValue": "true"
+      }
+    ],
+    "favorite": true,
+    "recent": true
+  },
+  {
+    "id": "n-telegram-trig",
+    "name": "Telegram Trigger",
+    "subtitle": "Listen to bot messages",
+    "category": "triggers",
+    "iconKey": "telegram",
+    "color": "#229ED9",
+    "bg": "#E6F5FD",
+    "description": "Fires whenever a user sends a command, message, or file to your connected Telegram bot.",
+    "inputs": [],
+    "outputs": [
+      "chatId",
+      "text",
+      "sender"
+    ],
+    "configFields": [
+      {
+        "key": "updateType",
+        "label": "Event Type",
+        "type": "select",
+        "defaultValue": "message",
+        "options": [
+          "message",
+          "callback_query",
+          "channel_post"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "n-form-trig",
+    "name": "Form Trigger",
+    "subtitle": "Web form submissions",
+    "category": "triggers",
+    "iconKey": "file",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Receives structured entries from a hosted FlowPro form or embedded widget.",
+    "inputs": [],
+    "outputs": [
+      "fields",
+      "submittedAt"
+    ],
+    "configFields": [
+      {
+        "key": "formTitle",
+        "label": "Form Title",
+        "type": "text",
+        "defaultValue": "Contact Inquiry"
+      }
+    ]
+  },
+  {
+    "id": "n-manual-trig",
+    "name": "Manual Trigger",
+    "subtitle": "One-click test run",
+    "category": "triggers",
+    "iconKey": "play",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Launch the workflow on demand from the editor canvas for rapid testing.",
+    "inputs": [],
+    "outputs": [
+      "triggeredBy",
+      "timestamp"
+    ],
+    "configFields": [
+      {
+        "key": "payload",
+        "label": "Test JSON",
+        "type": "textarea",
+        "defaultValue": "{\"sample\": true}"
+      }
+    ]
+  },
+  {
+    "id": "n-db-trig",
+    "name": "Database Trigger",
+    "subtitle": "Row insert & update",
+    "category": "triggers",
+    "iconKey": "database",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Reacts to inserts, updates, or deletes on PostgreSQL, MySQL, or Supabase tables.",
+    "inputs": [],
+    "outputs": [
+      "table",
+      "operation",
+      "row"
+    ],
+    "configFields": [
+      {
+        "key": "table",
+        "label": "Table Name",
+        "type": "text",
+        "defaultValue": "orders"
+      }
+    ]
+  },
+  {
+    "id": "n-http",
+    "name": "HTTP Request",
+    "subtitle": "Call any REST API",
+    "category": "actions",
+    "iconKey": "http",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Perform authenticated REST or GraphQL requests with custom headers and JSON bodies.",
+    "inputs": [
+      "url",
+      "body"
+    ],
+    "outputs": [
+      "status",
+      "data",
+      "headers"
+    ],
+    "configFields": [
+      {
+        "key": "method",
+        "label": "Method",
+        "type": "select",
+        "defaultValue": "GET",
+        "options": [
+          "GET",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "key": "url",
+        "label": "Endpoint URL",
+        "type": "text",
+        "defaultValue": "https://api.example.com/v1/items"
+      }
+    ],
+    "favorite": true
+  },
+  {
+    "id": "n-send-email",
+    "name": "Send Email",
+    "subtitle": "SMTP / Gmail dispatch",
+    "category": "actions",
+    "iconKey": "gmail",
+    "color": "#EA4335",
+    "bg": "#FDECEB",
+    "description": "Send transactional HTML or plain-text messages with dynamic variables.",
+    "inputs": [
+      "to",
+      "subject",
+      "body"
+    ],
+    "outputs": [
+      "messageId",
+      "accepted"
+    ],
+    "configFields": [
+      {
+        "key": "to",
+        "label": "Recipient",
+        "type": "text",
+        "defaultValue": "{{$json.email}}"
+      },
+      {
+        "key": "subject",
+        "label": "Subject",
+        "type": "text",
+        "defaultValue": "Update from FlowPro"
+      }
+    ]
+  },
+  {
+    "id": "n-sheets",
+    "name": "Google Sheets",
+    "subtitle": "Append or read rows",
+    "category": "actions",
+    "iconKey": "sheets",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Append structured rows, look up records, or update spreadsheet ranges cleanly.",
+    "inputs": [
+      "spreadsheetId",
+      "row"
+    ],
+    "outputs": [
+      "updatedRange",
+      "rowNumber"
+    ],
+    "configFields": [
+      {
+        "key": "operation",
+        "label": "Operation",
+        "type": "select",
+        "defaultValue": "Append Row",
+        "options": [
+          "Append Row",
+          "Read Rows",
+          "Update Row",
+          "Clear Sheet"
+        ]
+      },
+      {
+        "key": "sheetName",
+        "label": "Sheet Tab",
+        "type": "text",
+        "defaultValue": "Sheet1"
+      }
+    ],
+    "favorite": true,
+    "recent": true
+  },
+  {
+    "id": "n-telegram-msg",
+    "name": "Telegram Message",
+    "subtitle": "Send bot notification",
+    "category": "actions",
+    "iconKey": "telegram",
+    "color": "#229ED9",
+    "bg": "#E6F5FD",
+    "description": "Deliver formatted messages, inline buttons, or media to Telegram chats and channels.",
+    "inputs": [
+      "chatId",
+      "message"
+    ],
+    "outputs": [
+      "messageId",
+      "sentAt"
+    ],
+    "configFields": [
+      {
+        "key": "chatId",
+        "label": "Chat ID",
+        "type": "text",
+        "defaultValue": "@flowpro_alerts"
+      },
+      {
+        "key": "message",
+        "label": "Message Template",
+        "type": "textarea",
+        "defaultValue": "New run completed: {{$json.summary}}"
+      }
+    ],
+    "recent": true
+  },
+  {
+    "id": "n-discord",
+    "name": "Discord Message",
+    "subtitle": "Post to server channel",
+    "category": "actions",
+    "iconKey": "discord",
+    "color": "#5865F2",
+    "bg": "#ECEEFE",
+    "description": "Post rich embeds or updates directly to a Discord channel via bot or webhook.",
+    "inputs": [
+      "channelId",
+      "content"
+    ],
+    "outputs": [
+      "messageId"
+    ],
+    "configFields": [
+      {
+        "key": "channel",
+        "label": "Channel",
+        "type": "text",
+        "defaultValue": "#automation-feed"
+      }
+    ]
+  },
+  {
+    "id": "n-slack",
+    "name": "Slack Message",
+    "subtitle": "Channel & DM updates",
+    "category": "actions",
+    "iconKey": "slack",
+    "color": "#4A154B",
+    "bg": "#F4EAF5",
+    "description": "Send Block Kit cards, alerts, or direct messages to Slack workspaces.",
+    "inputs": [
+      "channel",
+      "text"
+    ],
+    "outputs": [
+      "ts",
+      "channel"
+    ],
+    "configFields": [
+      {
+        "key": "channel",
+        "label": "Channel",
+        "type": "text",
+        "defaultValue": "#ops-alerts"
+      }
+    ]
+  },
+  {
+    "id": "n-db-ops",
+    "name": "Database Operations",
+    "subtitle": "Query, insert & upsert",
+    "category": "actions",
+    "iconKey": "postgres",
+    "color": "#336791",
+    "bg": "#EAF0F6",
+    "description": "Execute parameterized SQL queries or CRUD operations safely across relational stores.",
+    "inputs": [
+      "query",
+      "params"
+    ],
+    "outputs": [
+      "rows",
+      "rowCount"
+    ],
+    "configFields": [
+      {
+        "key": "query",
+        "label": "SQL Query",
+        "type": "textarea",
+        "defaultValue": "SELECT * FROM users LIMIT 20;"
+      }
+    ]
+  },
+  {
+    "id": "n-if",
+    "name": "IF Condition",
+    "subtitle": "True / false branching",
+    "category": "logic",
+    "iconKey": "if",
+    "color": "#F2A93B",
+    "bg": "#FEF6E7",
+    "description": "Split workflow execution along true or false branches using flexible expressions.",
+    "inputs": [
+      "data"
+    ],
+    "outputs": [
+      "true",
+      "false"
+    ],
+    "configFields": [
+      {
+        "key": "expr",
+        "label": "Condition",
+        "type": "text",
+        "defaultValue": "{{$json.priority}} === \"high\""
+      }
+    ],
+    "favorite": true
+  },
+  {
+    "id": "n-switch",
+    "name": "Switch",
+    "subtitle": "Multi-path routing",
+    "category": "logic",
+    "iconKey": "switch",
+    "color": "#F2A93B",
+    "bg": "#FEF6E7",
+    "description": "Route items to up to 6 distinct output paths based on a matched value.",
+    "inputs": [
+      "value"
+    ],
+    "outputs": [
+      "case1",
+      "case2",
+      "fallback"
+    ],
+    "configFields": [
+      {
+        "key": "field",
+        "label": "Match Field",
+        "type": "text",
+        "defaultValue": "category"
+      }
+    ]
+  },
+  {
+    "id": "n-merge",
+    "name": "Merge",
+    "subtitle": "Combine parallel streams",
+    "category": "logic",
+    "iconKey": "merge",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Join multiple upstream branches by index, key field, or append strategy.",
+    "inputs": [
+      "branchA",
+      "branchB"
+    ],
+    "outputs": [
+      "merged"
+    ],
+    "configFields": [
+      {
+        "key": "mode",
+        "label": "Merge Mode",
+        "type": "select",
+        "defaultValue": "Append",
+        "options": [
+          "Append",
+          "Combine by Key",
+          "Wait for Both"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "n-loop",
+    "name": "Loop",
+    "subtitle": "Iterate batch items",
+    "category": "logic",
+    "iconKey": "loop",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Process arrays item-by-item or in configurable micro-batches with retry support.",
+    "inputs": [
+      "items"
+    ],
+    "outputs": [
+      "item",
+      "done"
+    ],
+    "configFields": [
+      {
+        "key": "batchSize",
+        "label": "Batch Size",
+        "type": "text",
+        "defaultValue": "10"
+      }
+    ]
+  },
+  {
+    "id": "n-filter",
+    "name": "Filter",
+    "subtitle": "Keep matching records",
+    "category": "logic",
+    "iconKey": "filter",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Drop items that do not satisfy defined numeric, text, or boolean rules.",
+    "inputs": [
+      "items"
+    ],
+    "outputs": [
+      "matched"
+    ],
+    "configFields": [
+      {
+        "key": "rule",
+        "label": "Filter Rule",
+        "type": "text",
+        "defaultValue": "status != \"archived\""
+      }
+    ]
+  },
+  {
+    "id": "n-wait",
+    "name": "Wait",
+    "subtitle": "Delay or pause run",
+    "category": "logic",
+    "iconKey": "schedule",
+    "color": "#92909D",
+    "bg": "#F2F1F6",
+    "description": "Pause workflow execution for a fixed duration or until an external resume webhook fires.",
+    "inputs": [
+      "data"
+    ],
+    "outputs": [
+      "data"
+    ],
+    "configFields": [
+      {
+        "key": "duration",
+        "label": "Wait Duration",
+        "type": "select",
+        "defaultValue": "30 seconds",
+        "options": [
+          "5 seconds",
+          "30 seconds",
+          "5 minutes",
+          "1 hour"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "n-router",
+    "name": "Router",
+    "subtitle": "Dynamic fan-out",
+    "category": "logic",
+    "iconKey": "router",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Broadcast or selectively dispatch events across downstream sub-workflows.",
+    "inputs": [
+      "event"
+    ],
+    "outputs": [
+      "routeA",
+      "routeB",
+      "routeC"
+    ],
+    "configFields": [
+      {
+        "key": "strategy",
+        "label": "Strategy",
+        "type": "select",
+        "defaultValue": "First Match",
+        "options": [
+          "First Match",
+          "All Matching",
+          "Round Robin"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "n-ai-agent",
+    "name": "AI Agent",
+    "subtitle": "Autonomous tool runner",
+    "category": "ai",
+    "iconKey": "openai",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Reasoning agent that combines an LLM, memory window, and callable tools to complete goals.",
+    "inputs": [
+      "prompt",
+      "memory",
+      "tools"
+    ],
+    "outputs": [
+      "response",
+      "toolCalls"
+    ],
+    "configFields": [
+      {
+        "key": "model",
+        "label": "AI Model",
+        "type": "select",
+        "defaultValue": "GPT-4o",
+        "options": [
+          "GPT-4o",
+          "Gemini 2.5 Pro",
+          "Claude 3.7 Sonnet"
+        ]
+      },
+      {
+        "key": "prompt",
+        "label": "System Instructions",
+        "type": "textarea",
+        "defaultValue": "Analyze incoming items and produce a concise structured summary."
+      }
+    ],
+    "favorite": true,
+    "recent": true
+  },
+  {
+    "id": "n-llm",
+    "name": "LLM Chain",
+    "subtitle": "Single-shot completion",
+    "category": "ai",
+    "iconKey": "gemini",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Run structured prompts against OpenAI, Gemini, or Anthropic language models.",
+    "inputs": [
+      "prompt"
+    ],
+    "outputs": [
+      "text",
+      "usage"
+    ],
+    "configFields": [
+      {
+        "key": "model",
+        "label": "Provider",
+        "type": "select",
+        "defaultValue": "Google Gemini",
+        "options": [
+          "Google Gemini",
+          "OpenAI",
+          "Anthropic Claude"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "n-chat-model",
+    "name": "AI Chat Model",
+    "subtitle": "Multi-turn assistant",
+    "category": "ai",
+    "iconKey": "claude",
+    "color": "#D97757",
+    "bg": "#FBEEE9",
+    "description": "Configurable chat completion connector with streaming, temperature, and JSON mode.",
+    "inputs": [
+      "messages"
+    ],
+    "outputs": [
+      "assistantMessage"
+    ],
+    "configFields": [
+      {
+        "key": "temp",
+        "label": "Temperature",
+        "type": "text",
+        "defaultValue": "0.4"
+      }
+    ]
+  },
+  {
+    "id": "n-memory",
+    "name": "Memory Buffer",
+    "subtitle": "Conversation context",
+    "category": "ai",
+    "iconKey": "database",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Persist short-term window history or long-term semantic summaries for AI agents.",
+    "inputs": [
+      "sessionId"
+    ],
+    "outputs": [
+      "history"
+    ],
+    "configFields": [
+      {
+        "key": "window",
+        "label": "Window Size",
+        "type": "text",
+        "defaultValue": "12 messages"
+      }
+    ]
+  },
+  {
+    "id": "n-ai-tools",
+    "name": "AI Tools",
+    "subtitle": "Web, code & DB plugins",
+    "category": "ai",
+    "iconKey": "code",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Expose custom HTTP endpoints, calculators, and search utilities as callable agent tools.",
+    "inputs": [
+      "schema"
+    ],
+    "outputs": [
+      "toolResult"
+    ],
+    "configFields": [
+      {
+        "key": "toolName",
+        "label": "Tool Name",
+        "type": "text",
+        "defaultValue": "web_search"
+      }
+    ]
+  },
+  {
+    "id": "n-embeddings",
+    "name": "Embeddings",
+    "subtitle": "Dense vector encoder",
+    "category": "ai",
+    "iconKey": "sparkles",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Convert documents and text chunks into numerical vectors for semantic retrieval.",
+    "inputs": [
+      "text"
+    ],
+    "outputs": [
+      "vector"
+    ],
+    "configFields": [
+      {
+        "key": "dim",
+        "label": "Dimensions",
+        "type": "text",
+        "defaultValue": "1536"
+      }
+    ]
+  },
+  {
+    "id": "n-vector",
+    "name": "Vector Store",
+    "subtitle": "RAG knowledge index",
+    "category": "ai",
+    "iconKey": "supabase",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Upsert and similarity-search embedded documents in Supabase pgvector or Pinecone.",
+    "inputs": [
+      "vector",
+      "query"
+    ],
+    "outputs": [
+      "matches"
+    ],
+    "configFields": [
+      {
+        "key": "topK",
+        "label": "Top K Matches",
+        "type": "text",
+        "defaultValue": "5"
+      }
+    ]
+  },
+  {
+    "id": "n-structured",
+    "name": "Structured Output",
+    "subtitle": "JSON schema parser",
+    "category": "ai",
+    "iconKey": "json",
+    "color": "#7040E8",
+    "bg": "#F0E9FF",
+    "description": "Enforce strict JSON schema typing on LLM outputs before passing data downstream.",
+    "inputs": [
+      "rawText"
+    ],
+    "outputs": [
+      "json"
+    ],
+    "configFields": [
+      {
+        "key": "schema",
+        "label": "Schema",
+        "type": "textarea",
+        "defaultValue": "{\"summary\":\"string\",\"priority\":\"low|high\"}"
+      }
+    ]
+  },
+  {
+    "id": "n-transform-json",
+    "name": "JSON Mapper",
+    "subtitle": "Reshape field payloads",
+    "category": "transform",
+    "iconKey": "json",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Rename, flatten, pick, or compute derived fields across nested JSON structures.",
+    "inputs": [
+      "input"
+    ],
+    "outputs": [
+      "mapped"
+    ],
+    "configFields": [
+      {
+        "key": "mapping",
+        "label": "Expression",
+        "type": "textarea",
+        "defaultValue": "{ \"fullName\": first + \" \" + last }"
+      }
+    ]
+  },
+  {
+    "id": "n-code-js",
+    "name": "Code Node",
+    "subtitle": "Inline JS / Python",
+    "category": "transform",
+    "iconKey": "code",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Transform complex payloads using sandboxed JavaScript or Python helper functions.",
+    "inputs": [
+      "items"
+    ],
+    "outputs": [
+      "items"
+    ],
+    "configFields": [
+      {
+        "key": "lang",
+        "label": "Runtime",
+        "type": "select",
+        "defaultValue": "JavaScript",
+        "options": [
+          "JavaScript",
+          "Python"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "n-date",
+    "name": "Date & Time",
+    "subtitle": "Format & timezone math",
+    "category": "utility",
+    "iconKey": "schedule",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Convert timestamps, add business days, and format localized date strings.",
+    "inputs": [
+      "date"
+    ],
+    "outputs": [
+      "formatted"
+    ],
+    "configFields": [
+      {
+        "key": "format",
+        "label": "Format",
+        "type": "text",
+        "defaultValue": "YYYY-MM-DD HH:mm"
+      }
+    ]
+  },
+  {
+    "id": "n-custom",
+    "name": "Custom Node",
+    "subtitle": "Build reusable module",
+    "category": "utility",
+    "iconKey": "webhook",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Package any REST integration or reusable sub-flow as a shared team node.",
+    "inputs": [
+      "payload"
+    ],
+    "outputs": [
+      "result"
+    ],
+    "configFields": [
+      {
+        "key": "label",
+        "label": "Node Label",
+        "type": "text",
+        "defaultValue": "My Custom Node"
+      }
+    ],
+    "custom": true
+  }
+]

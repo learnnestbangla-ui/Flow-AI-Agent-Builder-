@@ -40,6 +40,14 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: ['.e2b.app'],
+      // FlowPro backend (backend/src/server.ts on :8787) — browser uses same-origin
+      // relative URLs; Vite proxies them, so the hosted preview origin keeps working.
+      proxy: {
+        '/api': { target: 'http://localhost:8787', changeOrigin: true },
+        '/hooks': { target: 'http://localhost:8787', changeOrigin: true },
+        '/health': { target: 'http://localhost:8787', changeOrigin: true },
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

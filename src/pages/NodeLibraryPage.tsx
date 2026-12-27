@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BookOpen, Plus, Search, Star, X } from 'lucide-react';
 import { NODE_LIBRARY } from '../data/mockData';
+import * as api from '../services/api';
 import type { NodeCategory, NodeLibraryItem, PageRoute } from '../types/flowpro';
 import { ClaySegmented } from '../components/ui/ClayPrimitives';
 import { ServiceIcon } from '../components/ui/ServiceIcon';
@@ -13,10 +14,12 @@ interface NodeLibraryPageProps {
 type LibraryFilter = 'all' | NodeCategory | 'favorites' | 'recent';
 
 export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
+  const [library, setLibrary] = useState<NodeLibraryItem[]>(NODE_LIBRARY);
+  React.useEffect(() => { api.listNodes().then((n) => { if (n.length >= 10) setLibrary(n); }).catch(() => {}); }, []);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<LibraryFilter>('all');
   const [favorites, setFavorites] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(NODE_LIBRARY.filter((n) => n.favorite).map((n) => [n.id, true]))
+    Object.fromEntries(library.filter((n) => n.favorite).map((n) => [n.id, true]))
   );
   const [selected, setSelected] = useState<NodeLibraryItem | null>(NODE_LIBRARY[0]);
 
@@ -24,7 +27,7 @@ export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
     setFavorites((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const filtered = NODE_LIBRARY.filter((n) => {
+  const filtered = library.filter((n) => {
     if (category === 'favorites' && !favorites[n.id]) return false;
     if (category === 'recent' && !n.recent) return false;
     if (
