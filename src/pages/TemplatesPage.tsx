@@ -142,7 +142,7 @@ export function TemplatesPage({
           onClick={() => onOpenModal({ type: 'save-template' })}
           className="clay-btn-primary px-5 py-2.5 text-sm font-bold flex items-center gap-2 self-start sm:self-center cursor-pointer"
         >
-          <Upload size={16} /> Upload Template
+          <Upload size={16} /> Save Workflow as Template
         </button>
       </section>
 

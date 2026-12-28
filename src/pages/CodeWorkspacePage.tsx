@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Download,
@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { CODE_FILES, CODE_LANGUAGES, LANGUAGE_SNIPPETS } from '../data/mockData';
 
+const WORKSPACE_STORAGE_KEY = 'flowpro.code-workspace.v1';
+
 export function CodeWorkspacePage({
   onToast,
 }: {
@@ -22,11 +24,22 @@ export function CodeWorkspacePage({
   const [openTabs, setOpenTabs] = useState([CODE_FILES[0].id, CODE_FILES[1].id, CODE_FILES[2].id]);
   const [bottomTab, setBottomTab] = useState<'console' | 'output' | 'errors'>('console');
   const [search, setSearch] = useState('');
-  const [consoleLines, setConsoleLines] = useState<string[]>([
-    'FlowPro Code Workspace ready (Demo sandbox).',
-    'Select any of 18 languages from the Snippet Library or edit code directly.',
+  const [consoleLines] = useState<string[]>([
+    'Local snippet editor. Code execution is disabled.',
+    'Select a language from the Snippet Library or edit code directly.',
   ]);
-  const [lastOutput, setLastOutput] = useState('{\n  "status": "ok",\n  "processed": 4,\n  "durationMs": 18\n}');
+  const [lastOutput] = useState('No execution output — code execution is disabled.');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+      if (!saved) return;
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.every((file) => file && typeof file.id === 'string' && typeof file.content === 'string')) {
+        setFiles(parsed); setActiveId(parsed[0]?.id ?? ''); setOpenTabs(parsed.slice(0, 3).map((file) => file.id));
+      }
+    } catch { /* Ignore malformed browser-local data and keep the bundled snippets. */ }
+  }, []);
 
   const activeFile = files.find((f) => f.id === activeId) ?? files[0];
 
@@ -40,25 +53,21 @@ export function CodeWorkspacePage({
   };
 
   const handleRun = () => {
-    setBottomTab('console');
-    setConsoleLines((prev) => [
-      ...prev,
-      `> Running ${activeFile.name} (${activeFile.language})...`,
-      `✓ Executed cleanly in 24ms · 0 errors`,
-    ]);
-    setLastOutput(
-      JSON.stringify(
-        {
-          file: activeFile.name,
-          language: activeFile.language,
-          lines: activeFile.content.split('\n').length,
-          status: 'success',
-        },
-        null,
-        2
-      )
-    );
-    onToast(`Ran ${activeFile.name} cleanly`, 'success');
+    onToast('Code execution is disabled in this workspace; no code was run.', 'info');
+  };
+
+  const handleExport = () => {
+    const url = URL.createObjectURL(new Blob([activeFile.content], { type: 'text/plain' }));
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = activeFile.name; anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    onToast(`Exported ${activeFile.name}`, 'success');
+  };
+
+  const handleSave = () => {
+    try {
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(files));
+      onToast('Snippet files saved in this browser.', 'success');
+    } catch { onToast('Browser storage is unavailable; files were not saved.', 'error'); }
   };
 
   const loadSnippet = (lang: string) => {
@@ -95,27 +104,28 @@ export function CodeWorkspacePage({
             Code Workspace
           </h1>
           <p className="text-sm text-[#757282] dark:text-[#B7B3C7] mt-0.5">
-            Multi-language snippet editor supporting 18 languages for custom workflow nodes.
+            Bundled sample snippets and browser-local editing · code execution disabled
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onToast('Imported code bundle (demo)', 'info')}
-            className="clay-btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            disabled
+            title="Code bundle import is not configured"
+            className="clay-btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-not-allowed opacity-60"
           >
-            <Upload size={14} /> Import
+            <Upload size={14} /> Import unavailable
           </button>
           <button
             type="button"
-            onClick={() => onToast(`Exported ${activeFile.name}`, 'success')}
+            onClick={handleExport}
             className="clay-btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <Download size={14} /> Export
           </button>
           <button
             type="button"
-            onClick={() => onToast(`Saved ${activeFile.name}`, 'success')}
+            onClick={handleSave}
             className="clay-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Save size={14} /> Save
@@ -125,7 +135,7 @@ export function CodeWorkspacePage({
             onClick={handleRun}
             className="clay-btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
-            <Play size={14} fill="currentColor" /> Run
+            <Play size={14} fill="currentColor" /> Run unavailable
           </button>
         </div>
       </div>

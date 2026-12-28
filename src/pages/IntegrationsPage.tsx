@@ -3,17 +3,21 @@ import { CheckCircle2, Plug2, Plus, Search } from 'lucide-react';
 import type { IntegrationCategory, IntegrationItem, ModalType } from '../types/flowpro';
 import { ClaySegmented } from '../components/ui/ClayPrimitives';
 import { ServiceIcon } from '../components/ui/ServiceIcon';
+import { IntegrationToolsPanel, type IntegrationToolTab } from '../components/IntegrationToolsPanel';
 
 interface IntegrationsPageProps {
   integrations: IntegrationItem[];
   onOpenModal: (m: ModalType) => void;
+  onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
 type FilterTab = 'all' | 'connected' | 'disconnected' | IntegrationCategory;
 
-export function IntegrationsPage({ integrations, onOpenModal }: IntegrationsPageProps) {
+export function IntegrationsPage({ integrations, onOpenModal, onToast }: IntegrationsPageProps) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<FilterTab>('all');
+  const [showTools, setShowTools] = useState(false);
+  const [toolTab, setToolTab] = useState<IntegrationToolTab>('mcp');
 
   const filtered = integrations.filter((app) => {
     if (tab === 'connected' && !app.connected) return false;
@@ -33,6 +37,19 @@ export function IntegrationsPage({ integrations, onOpenModal }: IntegrationsPage
 
   const connectedCount = integrations.filter((i) => i.connected).length;
 
+  if (showTools) {
+    return <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button type="button" onClick={() => setShowTools(false)} className="clay-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer">← Services</button>
+        <div className="overflow-x-auto pb-1"><ClaySegmented<IntegrationToolTab> value={toolTab} onChange={setToolTab} options={[
+          { value: 'mcp', label: 'MCP' }, { value: 'oauth', label: 'OAuth' }, { value: 'apis', label: 'Custom APIs' },
+          { value: 'webhooks', label: 'Webhooks' }, { value: 'knowledge', label: 'Knowledge' },
+        ]} /></div>
+      </div>
+      <IntegrationToolsPanel tab={toolTab} onToast={onToast} />
+    </div>;
+  }
+
   return (
     <div className="space-y-6">
       {/* Clay Banner matching reference #5 */}
@@ -46,17 +63,14 @@ export function IntegrationsPage({ integrations, onOpenModal }: IntegrationsPage
               Connect Your Favorite Apps
             </h1>
             <p className="text-xs sm:text-sm text-[#5F5C6E] dark:text-[#CFC8EA] mt-0.5">
-              Integrate with 100+ services · {connectedCount} connected in Demo Workspace
+              {integrations.length} catalog services · {connectedCount} verified connections in Demo Workspace
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => onOpenModal({ type: 'custom-api' })}
-          className="clay-btn-primary px-5 py-2.5 text-sm font-bold flex items-center gap-2 self-start sm:self-center cursor-pointer whitespace-nowrap"
-        >
-          <Plus size={17} /> Add Custom API
-        </button>
+        <div className="flex flex-wrap gap-2 self-start sm:self-center">
+          <button type="button" onClick={() => { setToolTab('mcp'); setShowTools(true); }} className="clay-btn-secondary px-4 py-2.5 text-sm font-bold cursor-pointer">Integration tools</button>
+          <button type="button" onClick={() => { setToolTab('apis'); setShowTools(true); }} className="clay-btn-primary px-5 py-2.5 text-sm font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"><Plus size={17} /> Add Custom API</button>
+        </div>
       </section>
 
       {/* Search & Categories */}

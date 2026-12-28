@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { BookOpen, Plus, Search, Star, X } from 'lucide-react';
-import { NODE_LIBRARY } from '../data/mockData';
 import * as api from '../services/api';
 import type { NodeCategory, NodeLibraryItem, PageRoute } from '../types/flowpro';
 import { ClaySegmented } from '../components/ui/ClayPrimitives';
@@ -13,15 +12,17 @@ interface NodeLibraryPageProps {
 
 type LibraryFilter = 'all' | NodeCategory | 'favorites' | 'recent';
 
-export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
-  const [library, setLibrary] = useState<NodeLibraryItem[]>(NODE_LIBRARY);
-  React.useEffect(() => { api.listNodes().then((n) => { if (n.length >= 10) setLibrary(n); }).catch(() => {}); }, []);
+export function NodeLibraryPage({ onNavigate }: NodeLibraryPageProps) {
+  const [library, setLibrary] = useState<NodeLibraryItem[]>([]);
+  const [libraryError, setLibraryError] = useState('');
+  React.useEffect(() => { api.listNodes().then((n) => { setLibrary(n); }).catch((error: Error) => setLibraryError(error.message)); }, []);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<LibraryFilter>('all');
   const [favorites, setFavorites] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(library.filter((n) => n.favorite).map((n) => [n.id, true]))
   );
-  const [selected, setSelected] = useState<NodeLibraryItem | null>(NODE_LIBRARY[0]);
+  const [selected, setSelected] = useState<NodeLibraryItem | null>(null);
+  React.useEffect(() => { setSelected((current) => current ?? library[0] ?? null); }, [library]);
 
   const toggleFav = (id: string) => {
     setFavorites((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -65,10 +66,11 @@ export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
         </div>
         <button
           type="button"
-          onClick={() => onToast('Custom Node builder opened in Workflow Editor', 'info')}
-          className="clay-btn-primary px-5 py-2.5 text-sm font-bold flex items-center gap-2 cursor-pointer"
+          disabled
+          title="Custom node creation is not configured"
+          className="clay-btn-primary px-5 py-2.5 text-sm font-bold flex items-center gap-2 cursor-not-allowed opacity-60"
         >
-          <Plus size={16} /> Create Custom Node
+          <Plus size={16} /> Custom Node Builder unavailable
         </button>
       </div>
 
@@ -104,6 +106,7 @@ export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
         </div>
       </div>
 
+      {libraryError ? <div className="clay-card-sm p-4 text-sm text-[#C93B47]">Node registry unavailable: {libraryError}</div> : null}
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 space-y-6">
           {sections
@@ -198,6 +201,7 @@ export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
               </div>
 
               <p className="text-sm text-[#757282] dark:text-[#B7B3C7] leading-relaxed">{selected.description}</p>
+              {selected.capabilityLabel ? <p className={`text-xs font-bold rounded-xl px-3 py-2 ${selected.executionCapability === 'executable' ? 'bg-[#E8F8F0] text-[#1E8E5E]' : 'bg-[#FEF6E2] text-[#9A6A14]'}`}>{selected.capabilityLabel}</p> : null}
 
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="clay-inset p-3 rounded-xl">
@@ -235,13 +239,10 @@ export function NodeLibraryPage({ onNavigate, onToast }: NodeLibraryPageProps) {
               <div className="flex flex-col gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    onToast(`Added ${selected.name} to Workflow Editor`, 'success');
-                    onNavigate('workflow-editor');
-                  }}
+                  onClick={() => onNavigate('workflow-editor')}
                   className="clay-btn-primary w-full py-2.5 text-sm font-bold cursor-pointer"
                 >
-                  Use in Workflow Builder
+                  Open Workflow Builder
                 </button>
                 <button
                   type="button"
