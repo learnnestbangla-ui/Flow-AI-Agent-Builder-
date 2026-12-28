@@ -11,10 +11,8 @@ export function computeWorkflowStats(workflows: WorkflowItem[]) {
   const active = workflows.filter((w) => w.active).length;
   const inactive = total - active;
   const totalExecutions = workflows.reduce((acc, w) => acc + w.executions, 0);
-  const avgSuccessRate =
-    total === 0
-      ? 0
-      : Math.round((workflows.reduce((acc, w) => acc + w.successRate, 0) / total) * 10) / 10;
+  const rates = workflows.map((w) => w.successRate).filter((rate): rate is number => typeof rate === 'number');
+  const avgSuccessRate = rates.length ? Math.round((rates.reduce((acc, rate) => acc + rate, 0) / rates.length) * 10) / 10 : 0;
 
   return { total, active, inactive, totalExecutions, avgSuccessRate };
 }
@@ -84,7 +82,7 @@ export function computeExecutionSummary(executions: ExecutionItem[]) {
     totalDuration += ex.durationSec;
   }
   const total = executions.length;
-  const successPercent = total === 0 ? 100 : Math.round((counts.success / total) * 100);
+  const successPercent = total === 0 ? 0 : Math.round((counts.success / total) * 100);
   const avgDuration = total === 0 ? 0 : Math.round((totalDuration / total) * 10) / 10;
 
   return { total, counts, successPercent, avgDuration };
@@ -96,19 +94,8 @@ export function calculatePlanPrice(monthlyPrice: number, cycle: 'monthly' | 'yea
   return Math.round(monthlyPrice * 0.8 * 100) / 100;
 }
 
-export function getAgentDemoReply(prompt: string, agentName: string, model: string): string {
-  const p = prompt.trim().toLowerCase();
-  if (!p) return `Ready to help! I'm ${agentName} running on ${model}.`;
-  if (p.includes('email') || p.includes('refund') || p.includes('order')) {
-    return `[${agentName} · ${model}] I analyzed the customer message, flagged sentiment as Positive-Neutral, looked up Order #FP-4092 in Google Sheets, and drafted a friendly response with tracking link. Ready to send via Gmail.`;
-  }
-  if (p.includes('summary') || p.includes('report') || p.includes('stats')) {
-    return `[${agentName} · ${model}] Summary generated: 8.5K workflow executions completed this cycle with 99.9% success rate. Top performer: AI Email Assistant (3,120 runs, 2.1s avg).`;
-  }
-  if (p.includes('json') || p.includes('schema') || p.includes('api')) {
-    return `{\n  "agent": "${agentName}",\n  "model": "${model}",\n  "status": "ok",\n  "confidence": 0.96,\n  "nextAction": "route_to_telegram"\n}`;
-  }
-  return `[${agentName} · ${model}] Processed your prompt ("${prompt.trim().slice(0, 48)}"). Triggered 2 enabled tools (Web Search, Code Interpreter) and structured the output cleanly in demo mode.`;
+export function getAgentDemoReply(_prompt: string, agentName: string, model: string): string {
+  return `[${agentName} · ${model}] No provider response was received. This is a demo fallback, not a verified AI result. Configure a provider on the backend or check the connection and try again.`;
 }
 
 export function validateWorkflowName(name: string): string | null {

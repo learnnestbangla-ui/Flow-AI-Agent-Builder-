@@ -41,6 +41,8 @@ export interface NodeLibraryItem {
   favorite?: boolean;
   recent?: boolean;
   custom?: boolean;
+  executionCapability?: 'executable' | 'partial' | 'trigger-registration' | 'metadata-only';
+  capabilityLabel?: string;
 }
 
 export interface WorkflowItem {
@@ -53,7 +55,7 @@ export interface WorkflowItem {
   active: boolean;
   lastRun: string;
   executions: number;
-  successRate: number;
+  successRate: number | null;
   nodesCount: number;
   tags: string[];
   updatedAt: string;
@@ -98,7 +100,9 @@ export interface IntegrationItem {
   color: string;
   bg: string;
   connected: boolean;
-  authType: 'oauth' | 'apikey' | 'webhook';
+  status?: string;
+  mode?: string;
+  authType: 'oauth' | 'apikey' | 'webhook' | string;
   permissions: string[];
   accountLabel?: string;
   lastSynced?: string;
@@ -120,6 +124,7 @@ export interface ExecutionItem {
   workflowName: string;
   status: ExecutionStatus;
   startedAt: string;
+  startedAtIso?: string;
   durationSec: number;
   stepsCompleted: number;
   totalSteps: number;

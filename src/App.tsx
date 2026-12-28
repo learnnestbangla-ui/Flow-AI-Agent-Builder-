@@ -6,15 +6,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppShell } from './components/layout/AppShell';
 import { ModalHost } from './components/modals/ModalHost';
-import {
-  INITIAL_AGENTS,
-  INITIAL_API_KEYS,
-  INITIAL_EXECUTIONS,
-  INITIAL_INTEGRATIONS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_TEMPLATES,
-  INITIAL_WORKFLOWS,
-} from './data/mockData';
 import { AdminPage } from './pages/AdminPage';
 import { AIAgentBuilderPage } from './pages/AIAgentBuilderPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
@@ -59,14 +50,14 @@ export default function App() {
     type: 'success' | 'info' | 'error';
   } | null>(null);
 
-  const [workflows, setWorkflows] = useState<WorkflowItem[]>(INITIAL_WORKFLOWS);
-  const [activeWorkflowId, setActiveWorkflowId] = useState<string>(INITIAL_WORKFLOWS[0].id);
-  const [agents, setAgents] = useState<AgentItem[]>(INITIAL_AGENTS);
-  const [integrations, setIntegrations] = useState<IntegrationItem[]>(INITIAL_INTEGRATIONS);
-  const [executions, setExecutions] = useState<ExecutionItem[]>(INITIAL_EXECUTIONS);
-  const [templates, setTemplates] = useState<TemplateItem[]>(INITIAL_TEMPLATES);
-  const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>(INITIAL_API_KEYS);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [activeWorkflowId, setActiveWorkflowId] = useState<string>('');
+  const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
+  const [executions, setExecutions] = useState<ExecutionItem[]>([]);
+  const [templates, setTemplates] = useState<TemplateItem[]>([]);
+  const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [currentPlan, setCurrentPlan] = useState<string>('Free');
 
   useEffect(() => {
@@ -84,16 +75,16 @@ export default function App() {
     let alive = true;
     api.bootstrap().then((b) => {
       if (!alive) return;
-      if (b.workflows?.length) setWorkflows(b.workflows);
-      if (b.agents?.length) setAgents(b.agents);
-      if (b.integrations?.length) setIntegrations(b.integrations);
-      if (b.executions?.length) setExecutions(b.executions);
-      if (b.templates?.length) setTemplates(b.templates);
-      if (b.apiKeys?.length) setApiKeys(b.apiKeys);
-      if (b.notifications?.length) setNotifications(b.notifications as NotificationItem[]);
+      if (b.workflows) setWorkflows(b.workflows);
+      if (b.agents) setAgents(b.agents);
+      if (b.integrations) setIntegrations(b.integrations);
+      if (b.executions) setExecutions(b.executions);
+      if (b.templates) setTemplates(b.templates);
+      if (b.apiKeys) setApiKeys(b.apiKeys);
+      if (b.notifications) setNotifications(b.notifications as NotificationItem[]);
     }).catch(() => {});
     const unsub = api.subscribeEvents(() => {
-      api.refreshExecutions().then((ex) => { if (alive && ex.length) setExecutions(ex); }).catch(() => {});
+      api.refreshExecutions().then((ex) => { if (alive) setExecutions(ex); }).catch(() => {});
     });
     return () => { alive = false; unsub(); };
   }, []);
@@ -123,15 +114,12 @@ export default function App() {
   const activeWorkflow = workflows.find((w) => w.id === activeWorkflowId) ?? workflows[0] ?? null;
 
   const handleToggleWorkflow = (id: string) => {
-    const target0 = workflows.find((w) => w.id === id);
-    if (target0) void api.patchWorkflow(id, { active: !target0.active }).catch(() => {});
-    setWorkflows((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, active: !w.active } : w))
-    );
     const target = workflows.find((w) => w.id === id);
-    if (target) {
+    if (!target) return;
+    void api.patchWorkflow(id, { active: !target.active }).then(() => {
+      setWorkflows((prev) => prev.map((w) => (w.id === id ? { ...w, active: !target.active } : w)));
       showToast(`${target.name} ${target.active ? 'paused' : 'activated'}`, 'info');
-    }
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleOpenWorkflow = (wf: WorkflowItem) => {
@@ -139,131 +127,113 @@ export default function App() {
     setRoute('workflow-editor');
   };
 
-  const handleCreateWorkflow = (name: string, description: string) => {
-    const finish = (created: WorkflowItem) => {
+  const handleCreateWorkflow = (name: string, description: string, definition?: Record<string, unknown>) => {
+    void api.createWorkflow(name, description, definition).then((created) => {
       setWorkflows((prev) => [created, ...prev]);
       setActiveWorkflowId(created.id);
       showToast(`Created "${name}"`, 'success');
       setRoute('workflow-editor');
-    };
-    api.createWorkflow(name, description).then(finish).catch(() => {
-      finish({
-        id: `wf-${Date.now()}`, name, description, iconKey: 'sparkles', color: '#8950F5', bg: '#F0E9FF',
-        active: false, lastRun: 'Never', executions: 0, successRate: 100, nodesCount: 1, tags: ['Custom'], updatedAt: 'Just now', folder: 'General',
-      });
-    });
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleRenameWorkflow = (id: string, name: string) => {
-    void api.patchWorkflow(id, { name }).catch(() => {});
-    setWorkflows((prev) => prev.map((w) => (w.id === id ? { ...w, name, updatedAt: 'Just now' } : w)));
-    showToast(`Renamed to "${name}"`, 'success');
+    void api.patchWorkflow(id, { name }).then(() => {
+      setWorkflows((prev) => prev.map((w) => (w.id === id ? { ...w, name, updatedAt: 'Just now' } : w)));
+      showToast(`Renamed to "${name}"`, 'success');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleDuplicateWorkflow = (wf: WorkflowItem) => {
-    api.duplicateWorkflow(wf.id).then((copy) => {
+    void api.duplicateWorkflow(wf.id).then((copy) => {
       setWorkflows((prev) => [copy, ...prev]);
       showToast(`Duplicated "${wf.name}"`, 'success');
-    }).catch(() => {
-      setWorkflows((prev) => [{ ...wf, id: `wf-${Date.now()}`, name: `${wf.name} (Copy)`, active: false, executions: 0, lastRun: 'Never', updatedAt: 'Just now' }, ...prev]);
-      showToast(`Duplicated "${wf.name}"`, 'success');
-    });
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleDeleteWorkflow = (id: string) => {
-    void api.deleteWorkflow(id).catch(() => {});
-    setWorkflows((prev) => prev.filter((w) => w.id !== id));
-    showToast('Workflow deleted', 'info');
+    void api.deleteWorkflow(id).then(() => {
+      setWorkflows((prev) => prev.filter((w) => w.id !== id));
+      showToast('Workflow deleted', 'info');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleCreateAgent = (name: string, model: string, description: string) => {
-    const finish = (newAgent: AgentItem) => {
+    void api.createAgent(name, model, description).then((newAgent) => {
       setAgents((prev) => [newAgent, ...prev]);
       showToast(`Created AI agent "${name}"`, 'success');
-    };
-    api.createAgent(name, model, description).then(finish).catch(() => {
-      finish({
-        id: `ag-${Date.now()}`, name, description, model,
-        systemPrompt: `You are ${name}, a helpful FlowPro AI agent.`, temperature: 0.4, maxTokens: 2048,
-        memoryType: 'buffer', memoryWindow: 10, outputFormat: 'text', personality: 'Helpful, clear, concise',
-        tools: [{ id: 't-web', name: 'Web Search', iconKey: 'http', enabled: true }, { id: 't-code', name: 'Code Interpreter', iconKey: 'code', enabled: false }, { id: 't-sheets', name: 'Google Sheets', iconKey: 'sheets', enabled: false }],
-        knowledgeSources: [], variables: [{ key: 'workspace', value: 'Demo' }], connectedAgentIds: [], runs: 0, status: 'draft', updatedAt: 'Just now',
-      });
-    });
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleUpdateAgent = (updated: AgentItem) => {
-    api.saveAgentDebounced(updated);
+    api.saveAgentDebounced(updated).catch((error: Error) => showToast(error.message, 'error'));
     setAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
   };
 
   const handleDeleteAgent = (id: string) => {
-    void api.deleteAgent(id).catch(() => {});
-    setAgents((prev) => prev.filter((a) => a.id !== id));
-    showToast('Agent removed', 'info');
+    void api.deleteAgent(id).then(() => {
+      setAgents((prev) => prev.filter((a) => a.id !== id));
+      showToast('Agent removed', 'info');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
-  const handleToggleIntegration = (id: string, connected: boolean) => {
-    const target = integrations.find((i) => i.id === id);
-    const apply = () => {
-      setIntegrations((prev) =>
-        prev.map((app) =>
-          app.id === id
-            ? { ...app, connected, accountLabel: connected ? app.accountLabel ?? 'islam@flowpro.demo' : undefined, lastSynced: connected ? 'Just now' : undefined }
-            : app
-        )
-      );
-      showToast(connected ? `Connected ${target?.name ?? 'integration'} (demo)` : `Disconnected ${target?.name ?? 'integration'}`, connected ? 'success' : 'info');
-    };
-    const call = connected ? api.connectIntegration(id) : api.disconnectIntegration(id);
-    call.then(apply).catch((e: Error) => showToast(e.message, 'error'));
+  const handleToggleIntegration = (id: string, connect: boolean, credential?: string) => {
+    const call = connect ? api.connectIntegration(id, credential) : api.disconnectIntegration(id);
+    void call.then((response: any) => {
+      setIntegrations((prev) => prev.map((app) => app.id === id ? {
+        ...app,
+        connected: Boolean(response.connected) && response.mode !== 'demo',
+        status: response.status ?? (connect ? 'configuration-required' : 'disconnected'),
+        mode: response.mode ?? 'configuration-required',
+        accountLabel: response.accountLabel,
+        lastSynced: response.lastSynced,
+      } : app));
+      const message = response.mode === 'demo' ? 'Demo connection only — no external account was connected.' : response.note ?? (connect ? 'Integration updated.' : 'Integration disconnected.');
+      showToast(message, response.mode === 'demo' ? 'info' : 'success');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
-  const handleCreateApiKey = (name: string, scope: string) => {
-    const finish = (k: ApiKeyItem) => { setApiKeys((prev) => [k, ...prev]); showToast(`Created API key "${name}"`, 'success'); };
-    api.createApiKey(name, scope).then(finish).catch(() => finish({
-      id: `key-${Date.now()}`, name, prefix: `fp-demo-••••${Math.floor(1000 + Math.random() * 8999)}`, scope, status: 'active', createdAt: 'Dec 27, 2026', lastUsed: 'Just now',
-    }));
-  };
+  const handleCreateApiKey = (name: string, scope: string) => api.createApiKey(name, scope).then((key) => {
+    setApiKeys((prev) => [api.toApiKey(key), ...prev]);
+    return key;
+  });
 
   const handleDeleteApiKey = (id: string) => {
-    void api.deleteApiKey(id).catch(() => {});
-    setApiKeys((prev) => prev.filter((k) => k.id !== id));
-    showToast('API key revoked (demo)', 'info');
+    void api.deleteApiKey(id).then(() => {
+      setApiKeys((prev) => prev.filter((k) => k.id !== id));
+      showToast('API key revoked', 'success');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleUseTemplate = (name: string) => {
-    const tpl = templates.find((t) => t.name === name);
-    if (tpl) {
-      api.importTemplate(tpl.id).then((wf) => {
-        setWorkflows((prev) => [wf, ...prev]);
-        setActiveWorkflowId(wf.id);
-        showToast(`Created "${wf.name}" from template`, 'success');
-        setRoute('workflow-editor');
-      }).catch(() => handleCreateWorkflow(name, `Created from template "${name}".`));
-      return;
-    }
-    handleCreateWorkflow(name, `Created from template "${name}".`);
+    const template = templates.find((t) => t.name === name);
+    if (!template) { showToast('Template not found.', 'error'); return; }
+    void api.importTemplate(template.id).then((wf) => {
+      setWorkflows((prev) => [wf, ...prev]);
+      setActiveWorkflowId(wf.id);
+      showToast(`Created "${wf.name}" from template`, 'success');
+      setRoute('workflow-editor');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
+  const refreshAfterExecution = async () => {
+    try { setExecutions(await api.refreshExecutions()); } catch { /* SSE will retry */ }
+  };
   const handleRetryExecution = (id: string) => {
-    api.retryExecution(id).then(async () => {
+    void api.retryExecution(id).then(async () => {
       showToast(`Retried ${id} — queued on backend worker`, 'success');
-      try { const ex = await api.refreshExecutions(); if (ex.length) setExecutions(ex); } catch { /* SSE will refresh */ }
-    }).catch((e: Error) => showToast(e.message, 'error'));
+      await refreshAfterExecution();
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleCancelExecution = (id: string) => {
-    api.cancelExecution(id).then(() => {
-      setExecutions((prev) => prev.map((ex) => (ex.id === id ? { ...ex, status: 'failed' as const, errorMessage: 'Cancelled by user.' } : ex)));
-      showToast(`Cancelled execution ${id}`, 'info');
-    }).catch((e: Error) => showToast(e.message, 'error'));
+    void api.cancelExecution(id).then(refreshAfterExecution).then(() => showToast('Cancellation requested.', 'info')).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const handleMarkAllRead = () => {
-    void api.markNotificationsRead();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    showToast('All notifications marked read', 'info');
+    void api.markNotificationsRead().then(() => {
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      showToast('All notifications marked read', 'info');
+    }).catch((error: Error) => showToast(error.message, 'error'));
   };
 
   const renderPage = () => {
@@ -310,7 +280,7 @@ export default function App() {
       case 'nodes':
         return <NodeLibraryPage onNavigate={setRoute} onToast={showToast} />;
       case 'integrations':
-        return <IntegrationsPage integrations={integrations} onOpenModal={setModal} />;
+        return <IntegrationsPage integrations={integrations} onOpenModal={setModal} onToast={showToast} />;
       case 'executions':
         return <ExecutionsPage executions={executions} onOpenModal={setModal} />;
       case 'templates':
@@ -318,8 +288,9 @@ export default function App() {
           <TemplatesPage
             templates={templates}
             onToggleFavorite={(id) => {
-              void api.toggleTemplateFavorite(id);
-              setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, favorite: !t.favorite } : t)));
+              void api.toggleTemplateFavorite(id).then((updated: TemplateItem) => {
+                setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, favorite: Boolean(updated.favorite) } : t)));
+              }).catch((error: Error) => showToast(error.message, 'error'));
             }}
             onUseTemplate={handleUseTemplate}
             onOpenModal={setModal}
@@ -331,6 +302,7 @@ export default function App() {
             apiKeys={apiKeys}
             integrations={integrations}
             onOpenModal={setModal}
+            onNavigate={setRoute}
             onToast={showToast}
           />
         );
@@ -419,22 +391,23 @@ export default function App() {
         onCreateApiKey={handleCreateApiKey}
         onDeleteApiKey={handleDeleteApiKey}
         onUseTemplate={handleUseTemplate}
+        onTemplateCreated={(template) => setTemplates((prev) => [template, ...prev])}
         onRetryExecution={handleRetryExecution}
         onCancelExecution={handleCancelExecution}
         onRunWorkflow={(workflowName) => {
           const wf = workflows.find((w) => w.name === workflowName) ?? activeWorkflow;
-          if (wf) {
-            api.executeWorkflow(wf.id).then(async () => {
-              showToast(`Executed "${workflowName}" — queued on backend worker`, 'success');
-              try { const ex = await api.refreshExecutions(); if (ex.length) setExecutions(ex); } catch { /* SSE refresh */ }
-            }).catch((e: Error) => showToast(e.message, 'error'));
-          }
-          setRoute('executions');
+          if (!wf) { showToast('Workflow not found; execution was not queued.', 'error'); return; }
+          void api.executeWorkflow(wf.id).then(async () => {
+            showToast(`Execution for "${workflowName}" queued on the backend worker`, 'success');
+            try { const ex = await api.refreshExecutions(); if (ex.length) setExecutions(ex); } catch { /* SSE refresh */ }
+            setRoute('executions');
+          }).catch((e: Error) => showToast(e.message, 'error'));
         }}
         onSelectPlan={(plan) => {
-          setCurrentPlan(plan);
-          void api.setDemoPlan(plan);
-          showToast(`Demo workspace switched to ${plan} plan preview`, 'success');
+          void api.setDemoPlan(plan).then((response: any) => {
+            setCurrentPlan(plan);
+            showToast(response.mode === 'demo' ? `Demo plan preview set to ${plan}; no payment was processed.` : `Plan preview set to ${plan}.`, response.mode === 'demo' ? 'info' : 'success');
+          }).catch((error: Error) => showToast(error.message, 'error'));
         }}
       />
     </AppShell>

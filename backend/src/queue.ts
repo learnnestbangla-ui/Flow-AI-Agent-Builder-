@@ -1,70 +1,177 @@
+import crypto from 'node:crypto';
 import type { Store } from './store.js';
-import { runWorkflow } from './engine.js';
+import { runWorkflow, type ExecLog } from './engine.js';
 import { config } from './config.js';
+import { decryptSecret } from './security.js';
+import { nextCronRun, presetToCron } from './scheduler.js';
 
-/**
- * PostgreSQL-backed job queue (jobs live in execution_queue / file-store `jobs`).
- * Adapter interface allows swapping in Redis+BullMQ later without route changes.
- */
-export interface QueueAdapter { enqueue(job: any): Promise<any>; start(): void; stop(): void; }
+export { nextCronRun, presetToCron };
+export interface QueueAdapter { enqueue(job: any): Promise<any>; start(): void; stop(): Promise<void>; }
+const iso = () => new Date().toISOString();
+const uid = (p: string) => `${p}-${crypto.randomUUID()}`;
+
 export class DbQueue implements QueueAdapter {
   private timer: NodeJS.Timeout | null = null;
   private active = 0;
+  private pumping = false;
+  private stopping = false;
+  private workerId = crypto.randomUUID();
+  private inFlight = new Set<Promise<void>>();
+  private cancelled = new Set<string>();
   onExecutionUpdate?: (execution: any) => void;
-  constructor(private store: Store) {}
-  async enqueue(job: any) { job.status = job.status ?? 'pending'; job.attempts = job.attempts ?? 0; job.createdAt = job.createdAt ?? new Date().toISOString(); await this.store.upsert('jobs', job); return job; }
-  start() { if (this.timer) return; this.timer = setInterval(() => { void this.pump(); }, 600); this.timer.unref?.(); }
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
-  async pump() {
-    if (this.active >= config.workerConcurrency) return;
-    const jobs = await this.store.list<any>('jobs');
-    const next = jobs.filter(j => j.status === 'pending' && (!j.runAfter || Date.parse(j.runAfter) <= Date.now())).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
-    if (!next) return;
-    this.active++;
-    next.status = 'running'; next.attempts = (next.attempts ?? 0) + 1; await this.store.upsert('jobs', next);
-    try {
-      if (next.type === 'execute-workflow') await this.runExecutionJob(next);
-      next.status = 'completed';
-    } catch (e) {
-      const max = next.maxAttempts ?? 3;
-      if (next.attempts < max) { next.status = 'pending'; next.runAfter = new Date(Date.now() + Math.min(1000 * 2 ** next.attempts, 15000)).toISOString(); }
-      else next.status = 'failed';
-      next.error = (e as Error).message;
-    } finally { next.finishedAt = new Date().toISOString(); await this.store.upsert('jobs', next); this.active--; }
+  constructor(private store: Store, private vectorManager?: any, private mcpManager?: any) {}
+
+  async enqueue(job: any) {
+    if (!job?.id || !job?.type) throw new Error('A queue job requires id and type');
+    const record = { ...job, status: job.status ?? 'pending', attempts: job.attempts ?? 0, createdAt: job.createdAt ?? iso(), workerId: this.workerId };
+    if (this.store.insertIfAbsent) {
+      const inserted = await this.store.insertIfAbsent('jobs', record);
+      return inserted ? record : await this.store.get('jobs', job.id);
+    }
+    const existing = await this.store.get('jobs', job.id);
+    if (existing) return existing;
+    await this.store.upsert('jobs', record); return record;
   }
-  private async runExecutionJob(job: any) {
+  start() {
+    if (this.timer) return;
+    this.stopping = false;
+    this.timer = setInterval(() => { void this.pump(); }, 600);
+    this.timer.unref?.();
+    void this.recoverStaleJobs();
+    void this.pump();
+  }
+  async stop() {
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await Promise.allSettled([...this.inFlight]);
+  }
+  private async claim() {
+    if (this.store.claimNextJob) return this.store.claimNextJob();
+    const jobs = await this.store.list<any>('jobs');
+    const next = jobs.filter((j) => j.status === 'pending' && (!j.runAfter || Date.parse(j.runAfter) <= Date.now())).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
+    if (!next) return null;
+    next.status = 'running'; next.attempts = (next.attempts ?? 0) + 1; next.claimedAt = iso(); next.workerId = this.workerId;
+    await this.store.upsert('jobs', next); return next;
+  }
+  async pump() {
+    if (this.pumping || this.stopping || this.active >= config.workerConcurrency) return;
+    this.pumping = true;
+    try {
+      await this.resumeDueWaits();
+      while (!this.stopping && this.active < config.workerConcurrency) {
+        const next = await this.claim();
+        if (!next) break;
+        this.active++;
+        let promise: Promise<void>;
+        promise = this.processJob(next).catch(async (error) => { console.error('[worker]', error instanceof Error ? error.message : error); }).finally(() => { this.active--; this.inFlight.delete(promise); });
+        this.inFlight.add(promise);
+        void promise;
+      }
+    } catch (error) { console.error('[worker:pump]', error instanceof Error ? error.message : error); }
+    finally { this.pumping = false; }
+  }
+  private async processJob(job: any) {
+    try {
+      if (job.type === 'execute-workflow' || job.type === 'resume-execution') await this.runExecutionJob(job, job.type === 'resume-execution');
+      else throw new Error(`Unsupported queue job type: ${job.type}`);
+      job.status = 'completed'; job.finishedAt = iso();
+    } catch (error) {
+      const max = job.maxAttempts ?? 3;
+      job.error = error instanceof Error ? error.message : String(error);
+      if ((job.attempts ?? 0) < max) {
+        job.status = 'pending'; job.runAfter = new Date(Date.now() + Math.min(1000 * 2 ** (job.attempts ?? 1), 15000)).toISOString();
+      } else {
+        job.status = 'dead';
+        await this.store.upsert('deadLetterJobs', { ...job, error: job.error, deadAt: iso() });
+        const execution = await this.store.get<any>('executions', job.executionId);
+        if (execution) { execution.status = 'failed'; execution.errorMessage = job.error; execution.completedAt = iso(); await this.store.upsert('executions', execution); this.onExecutionUpdate?.(execution); }
+      }
+    } finally { job.finishedAt = iso(); await this.store.upsert('jobs', job); }
+  }
+  private async credentialsForWorkflow(workflow: any): Promise<Record<string, string>> {
+    const credentials: Record<string, string> = {};
+    const integrations = await this.store.list<any>('integrations');
+    for (const cred of await this.store.list<any>('credentials')) {
+      if (!cred.encrypted) continue;
+      try {
+        const value = decryptSecret(cred.encrypted);
+        const integration = integrations.find((i) => i.id === cred.integrationId);
+        if (integration?.credentialEnv) credentials[integration.credentialEnv] = value;
+        if (cred.integrationId) credentials[cred.integrationId] = value;
+      } catch { /* A bad credential is reported on use, never logged. */ }
+    }
+    for (const key of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'TELEGRAM_BOT_TOKEN', 'SLACK_BOT_TOKEN', 'DISCORD_WEBHOOK_URL', 'DATABASE_URL', 'MYSQL_URL']) if (process.env[key]) credentials[key] = process.env[key]!;
+    return credentials;
+  }
+  private async runExecutionJob(job: any, resume = false) {
     const ex = await this.store.get<any>('executions', job.executionId);
-    if (!ex) return;
+    if (!ex) throw new Error(`Execution ${job.executionId} not found`);
+    if (ex.completedAt && !resume) return;
+    if (resume && ex.status !== 'waiting') return;
     const wf = await this.store.get<any>('workflows', ex.workflowId);
     if (!wf) throw new Error(`Workflow ${ex.workflowId} not found`);
-    ex.status = 'running'; await this.store.upsert('executions', ex); this.onExecutionUpdate?.(ex);
-    const result = await runWorkflow(wf.definition, { input: ex.inputData ?? {}, isCancelled: () => ex._cancelRequested === true || (this as any)._cancelled?.has?.(ex.id) });
-    Object.assign(ex, { status: result.status === 'cancelled' ? 'failed' : result.status, logs: result.logs, outputData: result.outputData, nodeOutputs: result.nodeOutputs, stepsCompleted: result.stepsCompleted, totalSteps: result.totalSteps, errorsCount: result.status === 'failed' ? 1 : 0, errorMessage: result.errorMessage, durationSec: Math.round(((Date.now() - Date.parse(ex.startedAtIso ?? Date.now().toString())) / 1000) * 10) / 10 || result.logs.reduce((a, l) => a + l.durationMs, 0) / 1000 });
+    ex.status = 'running'; ex.startedAtIso ??= iso(); ex._cancelRequested = this.cancelled.has(ex.id) || ex._cancelRequested === true;
     await this.store.upsert('executions', ex); this.onExecutionUpdate?.(ex);
-    // increment workflow counters
-    wf.executions = (wf.executions ?? 0) + 1; wf.lastRun = 'Just now'; wf.updatedAt = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    await this.store.upsert('workflows', wf);
+    const pendingWrites = new Set<Promise<void>>();
+    const persistLog = (log: ExecLog) => {
+      const write = (async () => {
+        const step = { id: `step-${ex.id}-${log.nodeId}`, workspaceId: ex.workspaceId ?? 'ws-demo', executionId: ex.id, nodeId: log.nodeId, node: log.node, type: log.type, status: log.status, input: log.input ?? null, output: log.output ?? null, durationMs: log.durationMs, message: log.message, at: log.time, createdAt: iso(), updatedAt: iso() };
+        await this.store.upsert('executionSteps', step);
+        await this.store.upsert('executionLogs', { id: `log-${ex.id}-${log.nodeId}-${logsLength(log, ex.logs)}`, workspaceId: ex.workspaceId ?? 'ws-demo', executionId: ex.id, node: log.node, message: log.message, status: log.status, payload: log, createdAt: iso(), updatedAt: iso() });
+      })();
+      pendingWrites.add(write); write.catch(() => {}).finally(() => pendingWrites.delete(write));
+    };
+    const toolRunner = this.mcpManager ? async (request: any) => {
+      if (!request.agentId || !request.tool) throw new Error('MCP node requires an agent and approved tool');
+      const tools = await this.mcpManager.listAgentTools(request.agentId);
+      const tool = tools.find((t: any) => t.id === request.tool || t.name === request.tool);
+      if (!tool) throw new Error('MCP tool not found');
+      return this.mcpManager.invokeTool(request.agentId, tool.id, request.input?.arguments ?? request.input ?? {});
+    } : undefined;
+    const result = await runWorkflow(wf.definition, { input: ex.inputData ?? {}, resume: resume ? ex.resumeState : undefined,
+      isCancelled: () => this.cancelled.has(ex.id) || ex._cancelRequested === true, onLog: persistLog,
+      credentials: await this.credentialsForWorkflow(wf), vectorManager: this.vectorManager, toolRunner });
+    await Promise.allSettled([...pendingWrites]);
+    Object.assign(ex, { status: result.status, logs: result.logs, outputData: result.outputData, nodeOutputs: result.nodeOutputs,
+      stepsCompleted: result.stepsCompleted, totalSteps: result.totalSteps, errorsCount: result.status === 'failed' ? 1 : 0,
+      errorMessage: result.errorMessage, waitingOn: result.waitingOn, resumeAt: result.resumeAt,
+      resumeState: result.resumeState ?? (result.status === 'waiting' ? ex.resumeState : undefined),
+      completedAt: result.status === 'waiting' ? undefined : iso(), updatedAt: iso() });
+    await this.store.upsert('executions', ex); this.onExecutionUpdate?.(ex);
+    if (result.status !== 'waiting' && !ex._counterRecorded) {
+      wf.executions = (wf.executions ?? 0) + 1; wf.lastRun = 'Just now'; wf.updatedAt = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      ex._counterRecorded = true; await this.store.upsert('workflows', wf); await this.store.upsert('executions', ex);
+    }
+  }
+  private async resumeDueWaits() {
+    const now = Date.now();
+    for (const ex of await this.store.list<any>('executions')) {
+      if (ex.status !== 'waiting' || !ex.resumeState || !ex.resumeAt || Date.parse(ex.resumeAt) > now) continue;
+      const active = (await this.store.list<any>('jobs')).some((j) => j.executionId === ex.id && j.type === 'resume-execution' && ['pending', 'running'].includes(j.status));
+      if (active) continue;
+      await this.enqueue({ id: uid('job-resume'), type: 'resume-execution', executionId: ex.id, status: 'pending', attempts: 0, maxAttempts: 3, createdAt: iso() });
+    }
+  }
+  async resumeExecution(executionId: string) {
+    const ex = await this.store.get<any>('executions', executionId);
+    if (!ex || ex.status !== 'waiting') throw new Error('Execution is not waiting');
+    const active = (await this.store.list<any>('jobs')).some((j) => j.executionId === executionId && j.type === 'resume-execution' && ['pending', 'running'].includes(j.status));
+    if (active) return active;
+    return this.enqueue({ id: uid('job-resume'), type: 'resume-execution', executionId, status: 'pending', attempts: 0, maxAttempts: 3, createdAt: iso() });
+  }
+  async cancel(executionId: string) {
+    this.cancelled.add(executionId);
+    const ex = await this.store.get<any>('executions', executionId);
+    if (ex) { ex._cancelRequested = true; await this.store.upsert('executions', ex); this.onExecutionUpdate?.(ex); }
+  }
+  private async recoverStaleJobs() {
+    const staleBefore = Date.now() - Math.max(60_000, config.maxExecutionMs + 30_000);
+    for (const job of await this.store.list<any>('jobs')) {
+      if (job.status === 'running' && job.claimedAt && Date.parse(job.claimedAt) < staleBefore) {
+        job.status = 'pending'; job.runAfter = iso(); job.workerId = this.workerId; await this.store.upsert('jobs', job);
+      }
+    }
   }
 }
-
-/** Minimal cron next-run (5-field, supporting * , lists, ranges, steps) in workspace tz (default Asia/Dhaka). */
-export function nextCronRun(expr: string, from = new Date()): Date | null {
-  const presets: Record<string, string> = { '@hourly': '0 * * * *', '@daily': '0 0 * * *', '@weekly': '0 0 * * 0', '@every5m': '*/5 * * * *' };
-  const e = presets[expr] ?? expr;
-  const parts = e.trim().split(/\s+/);
-  if (parts.length !== 5) return null;
-  const match = (field: string, val: number, min: number, max: number) => field === '*' || field.split(',').some(p => {
-    if (p.includes('/')) { const [r, s] = p.split('/'); const [lo, hi] = r === '*' ? [min, max] : r.split('-').map(Number); return val >= lo && val <= (hi ?? max) && (val - lo) % Number(s) === 0; }
-    if (p.includes('-')) { const [lo, hi] = p.split('-').map(Number); return val >= lo && val <= hi; }
-    return Number(p) === val;
-  });
-  for (let i = 1; i <= 60 * 24 * 366; i++) {
-    const d = new Date(from.getTime() + i * 60_000);
-    if (match(parts[0], d.getUTCMinutes(), 0, 59) && match(parts[1], d.getUTCHours(), 0, 23) && match(parts[2], d.getUTCDate(), 1, 31) && match(parts[3], d.getUTCMonth() + 1, 1, 12) && match(parts[4], d.getUTCDay(), 0, 6)) return d;
-  }
-  return null;
-}
-export function presetToCron(preset: string): string {
-  const map: Record<string, string> = { 'Every 5m': '*/5 * * * *', 'Every hour': '0 * * * *', 'Daily at 9am': '0 9 * * *', 'Weekly': '0 0 * * 0' };
-  return map[preset] ?? (/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(preset) ? preset : '0 * * * *');
-}
+function logsLength(log: ExecLog, logs: ExecLog[] = []) { return logs.filter((l) => l.nodeId === log.nodeId).length + 1; }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Download,
@@ -11,7 +11,6 @@ import {
   Upload,
 } from 'lucide-react';
 import type { AgentItem, ModalType } from '../types/flowpro';
-import { getAgentDemoReply } from '../utils/flowHelpers';
 import * as api from '../services/api';
 import { ClaySegmented, ClayToggle } from '../components/ui/ClayPrimitives';
 import { ClayRobotIllustration, ServiceIcon } from '../components/ui/ServiceIcon';
@@ -38,11 +37,19 @@ export function AIAgentBuilderPage({
   const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([
     {
       role: 'assistant',
-      text: 'Hello! I am running in Demo Testing Playground. Send a message (try asking about an email refund, stats report, or JSON schema).',
+      text: 'Testing playground. Responses are labelled with their provider mode; demo replies are not treated as live AI results.',
     },
   ]);
+  const [knowledgeDocuments, setKnowledgeDocuments] = useState<any[]>([]);
+  const [knowledgeError, setKnowledgeError] = useState('');
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
 
   const agent = agents.find((a) => a.id === selectedId) ?? agents[0];
+  useEffect(() => { if (!selectedId && agents[0]) setSelectedId(agents[0].id); }, [agents, selectedId]);
+  useEffect(() => {
+    if (!agent?.id) { setKnowledgeDocuments([]); return; }
+    void api.listKnowledgeDocuments().then(setKnowledgeDocuments).catch((error: Error) => setKnowledgeError(error.message));
+  }, [agent?.id]);
 
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,10 +59,41 @@ export function AIAgentBuilderPage({
     setChatInput('');
     api.testAgent(agent.id, prompt)
       .then((res) => setChatMessages((prev) => [...prev, { role: 'assistant', text: res.mode === 'demo' ? `${res.reply} [demo mode]` : res.reply }]))
-      .catch(() => setChatMessages((prev) => [...prev, { role: 'assistant', text: getAgentDemoReply(prompt, agent.name, agent.model) }]));
+      .catch((error: Error) => setChatMessages((prev) => [...prev, { role: 'assistant', text: `Unable to run this agent: ${error.message}` }]));
+  };
+
+  const handleKnowledgeFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !agent) return;
+    setKnowledgeBusy(true); setKnowledgeError('');
+    try {
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] ?? ''); reader.onerror = () => reject(new Error('Could not read the selected file.')); reader.readAsDataURL(file);
+      });
+      const result = await api.indexKnowledgeDocument({ name: file.name, fileName: file.name, mimeType: file.type || 'application/octet-stream', data });
+      const document = result.document;
+      const source = { id: document.id, name: document.name, type: file.name.split('.').pop()?.toUpperCase() ?? 'FILE', size: `${Math.max(1, Math.round(file.size / 1024))} KB` };
+      onUpdateAgent({ ...agent, knowledgeSources: [...(agent.knowledgeSources ?? []).filter((item) => item.id !== source.id), source] });
+      setKnowledgeDocuments((prev) => [document, ...prev.filter((item) => item.id !== document.id)]);
+      onToast(`Indexed ${file.name} with the configured embedding provider.`, 'success');
+    } catch (error) { setKnowledgeError(error instanceof Error ? error.message : String(error)); }
+    finally { setKnowledgeBusy(false); }
   };
 
   if (!agent) return null;
+
+  const exportAgent = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(agent, null, 2)], { type: 'application/json' }));
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${agent.name.replace(/[^a-z0-9_-]/gi, '-')}.json`; anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    onToast(`Exported ${agent.name}.json`, 'success');
+  };
+  const saveAgent = async () => {
+    onUpdateAgent(agent);
+    try { await api.saveAgentDebounced(agent); onToast(`Saved changes to ${agent.name}`, 'success'); }
+    catch (error) { onToast(error instanceof Error ? error.message : String(error), 'error'); }
+  };
 
   return (
     <div className="space-y-6">
@@ -95,10 +133,11 @@ export function AIAgentBuilderPage({
             </div>
             <button
               type="button"
-              onClick={() => onToast('Agent handoff link saved in demo preview', 'success')}
-              className="clay-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
+              disabled
+              title="Topology persistence is not configured"
+              className="clay-btn-primary px-4 py-2 text-xs font-bold cursor-not-allowed opacity-60"
             >
-              Save Topology
+              Topology preview only
             </button>
           </div>
           <div className="clay-inset p-6 sm:p-10 rounded-3xl flex flex-col lg:flex-row items-center justify-center gap-5">
@@ -167,14 +206,15 @@ export function AIAgentBuilderPage({
             <div className="clay-inset p-4 rounded-2xl flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => onToast('Imported agent JSON blueprint', 'info')}
-                className="clay-btn-secondary flex-1 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                disabled
+                title="Agent JSON import is not configured"
+                className="clay-btn-secondary flex-1 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed opacity-60"
               >
                 <Upload size={13} /> Import
               </button>
               <button
                 type="button"
-                onClick={() => onToast(`Exported ${agent.name}.json`, 'success')}
+                onClick={exportAgent}
                 className="clay-btn-secondary flex-1 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Download size={13} /> Export
@@ -409,27 +449,21 @@ export function AIAgentBuilderPage({
 
             {tab === 'knowledge' ? (
               <div className="space-y-3">
-                {agent.knowledgeSources.map((doc) => (
+                {knowledgeDocuments.filter((doc) => agent.knowledgeSources.some((source) => source.id === doc.id)).map((doc) => (
                   <div key={doc.id} className="clay-inset p-3.5 rounded-2xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="clay-icon-tile w-10 h-10 bg-[#F0E9FF] dark:bg-[#2A2147] text-[#8950F5] flex items-center justify-center">
-                        <FileText size={18} />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-[#24232B] dark:text-white">{doc.name}</p>
-                        <p className="text-[11px] text-[#92909D]">{doc.type} · {doc.size}</p>
-                      </div>
+                      <div className="clay-icon-tile w-10 h-10 bg-[#F0E9FF] dark:bg-[#2A2147] text-[#8950F5] flex items-center justify-center"><FileText size={18} /></div>
+                      <div><p className="text-sm font-bold text-[#24232B] dark:text-white">{doc.name}</p><p className="text-[11px] text-[#92909D]">{doc.chunkCount ?? 0} chunks · {doc.storageMode ?? 'storage pending'}</p></div>
                     </div>
-                    <span className="text-xs font-semibold text-[#39B980]">Indexed</span>
+                    <span className={`text-xs font-semibold ${doc.status === 'ready' ? 'text-[#39B980]' : 'text-[#D48A18]'}`}>{doc.status === 'ready' ? 'Indexed' : doc.status ?? 'Processing'}</span>
                   </div>
                 ))}
-                <button
-                  type="button"
-                  onClick={() => onToast('Demo document attached to knowledge base', 'success')}
-                  className="clay-btn-secondary w-full py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Upload size={15} /> Attach Knowledge File (PDF / MD / CSV)
-                </button>
+                {knowledgeError ? <p className="text-xs text-[#C93B47]">{knowledgeError}</p> : null}
+                <label className={`clay-btn-secondary w-full py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer ${knowledgeBusy ? 'opacity-60 pointer-events-none' : ''}`}>
+                  <Upload size={15} /> {knowledgeBusy ? 'Indexing document…' : 'Attach & Index Knowledge File'}
+                  <input type="file" accept=".pdf,.txt,.md,.markdown,.csv,.json" className="hidden" disabled={knowledgeBusy} onChange={handleKnowledgeFile} />
+                </label>
+                <p className="text-[11px] text-[#92909D]">PDF, text, Markdown, CSV, and JSON are extracted on the server. A real embedding provider is required; no demo vectors are created.</p>
               </div>
             ) : null}
 
@@ -470,7 +504,7 @@ export function AIAgentBuilderPage({
 
             <button
               type="button"
-              onClick={() => onToast(`Saved changes to ${agent.name}`, 'success')}
+              onClick={saveAgent}
               className="clay-btn-primary w-full py-3.5 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
             >
               <Sparkles size={17} /> Save Agent

@@ -15,7 +15,7 @@ export function seedDb() {
     { id: 'wf-data-sync', workspaceId: DEMO_WORKSPACE_ID, name: 'Data Sync Flow', description: 'Hourly bi-directional sync between PostgreSQL customer records, Airtable, and Google Sheets.', iconKey: 'sheets', color: '#438CEB', bg: '#EBF3FE', active: true, lastRun: '1h ago', executions: 2140, successRate: 99.8, nodesCount: 3, tags: ['Database', 'Sync'], updatedAt: 'Dec 26, 2026', folder: 'Data', archived: false,
       definition: { nodes: [g('sched-1','n-schedule',40,40,'Schedule','Every hour','schedule','#EBF3FE','#438CEB',{interval:'Every hour',timezone:'Asia/Dhaka'}), g('db-1','n-db-ops',310,40,'PostgreSQL','(Query)','postgres','#EAF0F6','#336791',{query:'SELECT * FROM accounts LIMIT 20;'}), g('sheet-2','n-sheets',580,40,'Google Sheets','(Append)','sheets','#E8F8F0','#438CEB',{operation:'Append Row'})],
       edges: [e('e-1','sched-1','db-1'), e('e-2','db-1','sheet-2')] } },
-    { id: 'wf-telegram', workspaceId: DEMO_WORKSPACE_ID, name: 'Telegram Notifier', description: 'Routes high-priority webhook alerts and daily revenue summaries straight to team Telegram channels.', iconKey: 'telegram', color: '#229ED9', bg: '#E6F5FD', active: false, lastRun: '3h ago', executions: 1480, successRate: 100, nodesCount: 3, tags: ['Alerts', 'Messaging'], updatedAt: 'Dec 25, 2026', folder: 'Operations', archived: false,
+    { id: 'wf-telegram', workspaceId: DEMO_WORKSPACE_ID, name: 'Telegram Notifier', description: 'Routes high-priority webhook alerts and daily revenue summaries straight to team Telegram channels.', iconKey: 'telegram', color: '#229ED9', bg: '#E6F5FD', active: false, lastRun: '3h ago', executions: 1480, successRate: null, nodesCount: 3, tags: ['Alerts', 'Messaging'], updatedAt: 'Dec 25, 2026', folder: 'Operations', archived: false,
       definition: { nodes: [g('wh-1','n-webhook',40,40,'Webhook','Trigger','webhook','#F0E9FF','#8950F5',{method:'POST'}), g('if-1','n-if',310,40,'IF','Condition','if','#FEF6E7','#F2A93B',{expr:'$json.priority == "high"'}), g('tg-2','n-telegram-msg',580,40,'Telegram','(Send Message)','telegram','#E6F5FD','#229ED9',{chatId:'@flowpro_alerts'})],
       edges: [e('e-1','wh-1','if-1'), e('e-2','if-1','tg-2',{sourceHandle:'true',label:'true'})] } },
     { id: 'wf-lead-qual', workspaceId: DEMO_WORKSPACE_ID, name: 'Business Automation', description: 'Qualifies inbound form leads with Gemini, creates Notion deals, and alerts Slack sales channels.', iconKey: 'sparkles', color: '#39B980', bg: '#E8F8F0', active: true, lastRun: '1 day ago', executions: 890, successRate: 99.4, nodesCount: 4, tags: ['Sales', 'AI'], updatedAt: 'Dec 24, 2026', folder: 'Growth', archived: false,
@@ -76,22 +76,14 @@ export function seedDb() {
 
   return {
     workspaces: [{ id: DEMO_WORKSPACE_ID, name: 'Demo Workspace', slug: 'demo', settings: { timezone: 'Asia/Dhaka', plan: 'Free', demoMode: true }, createdAt: new Date().toISOString() }],
-    workflows,
+    workflows: workflows.map((w) => ({ ...w, executions: 0, successRate: null, lastRun: 'Never' })),
     workflowVersions: workflows.flatMap(w => [{ id: `${w.id}-v1`, workflowId: w.id, workspaceId: DEMO_WORKSPACE_ID, version: 1, definition: w.definition, createdAt: new Date().toISOString(), note: 'Seed version' }]),
-    agents, agentMessages: [], integrations, templates,
-    credentials: [], apiKeys: [
-      { id: 'key-openai', workspaceId: DEMO_WORKSPACE_ID, name: 'OpenAI Production', prefix: 'sk-proj-••••92fA', scope: 'AI Models · Read/Write', status: 'active', createdAt: 'Nov 12, 2026', lastUsed: '2m ago', keyHash: 'seed-openai' },
-      { id: 'key-google', workspaceId: DEMO_WORKSPACE_ID, name: 'Google Workspace Demo', prefix: 'AIzaSy-••••4kL0', scope: 'Gmail · Sheets · Drive', status: 'active', createdAt: 'Nov 18, 2026', lastUsed: '8m ago', keyHash: 'seed-google' },
-      { id: 'key-telegram', workspaceId: DEMO_WORKSPACE_ID, name: 'Telegram Bot Token', prefix: '712049:••••xQ8e', scope: 'Messaging · Bot API', status: 'active', createdAt: 'Dec 01, 2026', lastUsed: '14m ago', keyHash: 'seed-telegram' },
-      { id: 'key-stripe', workspaceId: DEMO_WORKSPACE_ID, name: 'Stripe Webhook Secret', prefix: 'whsec_••••3pZ1', scope: 'Billing Events', status: 'active', createdAt: 'Dec 10, 2026', lastUsed: '1h ago', keyHash: 'seed-stripe' },
-    ],
-    executions, webhooks: [{ id: 'wh-demo-1', workspaceId: DEMO_WORKSPACE_ID, workflowId: 'wf-support-bot', name: 'Support Router Hook', token: 'demo-support-hook', path: '/hooks/demo-support-hook', method: 'POST', active: true, secretEncrypted: null, createdAt: new Date().toISOString() }],
+    agents: agents.map((a) => ({ ...a, runs: 0, knowledgeSources: [] })), agentMessages: [], integrations, templates,
+    credentials: [], apiKeys: [],
+    executions: [], webhooks: [],
     webhookEvents: [], schedules: [], jobs: [], auditLogs: [],
     notifications: [
-      { id: 'nt-1', title: 'Workflow executed successfully', description: 'AI Email Assistant completed 12 steps in 3.2s.', time: '2m ago', type: 'success', read: false },
-      { id: 'nt-2', title: 'Rate limit warning', description: 'E-commerce Order Flow hit HTTP 429 on inventory endpoint.', time: '38m ago', type: 'error', read: false },
-      { id: 'nt-3', title: 'New template available', description: 'AI Lead Qualifier template was added to your marketplace.', time: '2h ago', type: 'info', read: false },
-      { id: 'nt-4', title: 'Usage approaching 85%', description: 'Demo Workspace has used 8,500 of 10,000 monthly preview runs.', time: '5h ago', type: 'warning', read: true },
+      { id: 'nt-welcome', title: 'Welcome to Demo Workspace', description: 'Run a workflow or connect a real provider to create genuine execution and analytics records.', time: 'Now', type: 'info', read: false },
     ],
   } as Record<string, any[]>;
 }

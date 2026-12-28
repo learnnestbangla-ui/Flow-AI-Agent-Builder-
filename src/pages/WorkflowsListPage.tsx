@@ -128,7 +128,7 @@ export function WorkflowsListPage({
                     <span aria-hidden="true">·</span>
                     <span>{formatCompactCount(wf.executions)} runs</span>
                     <span aria-hidden="true">·</span>
-                    <span>{wf.successRate}% success</span>
+                    <span>{wf.successRate === null ? 'No completed runs' : `${wf.successRate}% success`}</span>
                     <span aria-hidden="true">·</span>
                     <span>{wf.nodesCount} nodes</span>
                   </div>

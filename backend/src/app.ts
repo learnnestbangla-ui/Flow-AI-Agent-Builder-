@@ -8,8 +8,16 @@ import { NODE_DEFINITIONS, NODE_CATEGORIES, NODE_BY_TYPE } from './nodes.js';
 import { validateWorkflow, runWorkflow, type WorkflowDefinition } from './engine.js';
 import { runAi, AI_PROVIDERS } from './ai.js';
 import { DbQueue, nextCronRun, presetToCron } from './queue.js';
-import { encryptSecret, decryptSecret, hashApiKey, maskSecret, signHmac, timingSafeEqualStr, assertSafeOutboundUrl } from './security.js';
+import { encryptSecret, decryptSecret, hashApiKey, maskSecret, signHmac, timingSafeEqualStr, assertSafeOutboundUrl, redactSecrets } from './security.js';
 import { config } from './config.js';
+import { McpManager } from './mcp.js';
+import { OAuthManager } from './oauth.js';
+import { ConnectorRegistry, CustomApiManager } from './connectors.js';
+import { VectorManager } from './vector.js';
+import { Scheduler, validateTimezone } from './scheduler.js';
+import { registerIntegrationRoutes } from './integrationRoutes.js';
+import { WebhookManager } from './webhooks.js';
+import { analyticsSnapshot, dashboardSnapshot, adminSnapshot } from './analytics.js';
 
 const uid = (p: string) => `${p}-${crypto.randomUUID().slice(0, 8)}`;
 const iso = () => new Date().toISOString();
@@ -33,14 +41,30 @@ function paginate<T>(arr: T[], q: any) {
 }
 
 export async function buildApp(store: Store) {
-  const app = await Fastify({ logger: false, bodyLimit: 1_048_576 });
-  await app.register(cors, { origin: true, credentials: false });
+  const app = await Fastify({ logger: false, bodyLimit: config.maxRequestBytes });
+  await app.register(cors, { origin: config.corsOrigins.length ? config.corsOrigins : (config.requirePostgres ? false : true), credentials: false });
   const sseClients = new Set<any>();
   const broadcast = (event: string, data: any) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of sseClients) { try { res.write(line); } catch { sseClients.delete(res); } } };
-  const queue = new DbQueue(store);
+  const mcp = new McpManager(store);
+  const oauth = new OAuthManager(store);
+  const connectors = new ConnectorRegistry(store, oauth);
+  await connectors.init();
+  const customApis = new CustomApiManager(store);
+  const vectors = new VectorManager(store);
+  const queue = new DbQueue(store, vectors, mcp);
+  const webhooks = new WebhookManager(store, queue, broadcast);
   queue.onExecutionUpdate = (ex) => broadcast('execution', { id: ex.id, status: ex.status, workflowId: ex.workflowId });
   const audit = async (action: string, meta: any = {}) => { try { await store.upsert('auditLogs', { id: uid('audit'), workspaceId: DEMO_WORKSPACE_ID, action, meta, at: iso() }); } catch {} };
   const ok = (reply: any, data: any, code = 200) => reply.code(code).send(data);
+  const withWorkflowMetrics = async (workflows: any[]) => {
+    const executions = await store.list<any>('executions');
+    return workflows.map((workflow) => {
+      const own = executions.filter((execution) => execution.workflowId === workflow.id).sort((a, b) => String(b.startedAtIso ?? b.createdAt ?? '').localeCompare(String(a.startedAtIso ?? a.createdAt ?? '')));
+      const completed = own.filter((execution) => ['success', 'failed', 'cancelled'].includes(execution.status));
+      return { ...workflow, executions: own.length, successRate: completed.length ? Math.round(own.filter((execution) => execution.status === 'success').length / completed.length * 1000) / 10 : null,
+        lastRun: own[0] ? own[0].startedAt ?? 'Just now' : 'Never' };
+    });
+  };
 
   // ---- global hooks: rate limit (simple token bucket), error format
   const buckets = new Map<string, { n: number; reset: number }>();
@@ -52,10 +76,26 @@ export async function buildApp(store: Store) {
     buckets.set(key, b);
     reply.header('x-content-type-options', 'nosniff'); reply.header('x-frame-options', 'DENY'); reply.header('referrer-policy', 'no-referrer');
   });
+  app.addHook('onRequest', async (req, reply) => {
+    const path = req.url.split('?')[0];
+    const publicPath = path === '/health' || path === '/api/v1/health' || path === '/api/docs' || path === '/api/openapi.json' || path.startsWith('/hooks/') || path.startsWith('/api/v1/auth/');
+    if (process.env.API_AUTH_REQUIRED === 'true' && path.startsWith('/api/v1/') && !publicPath) {
+      const raw = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') || String(req.headers['x-api-key'] ?? '');
+      const keys = await store.list<any>('apiKeys');
+      const key = raw ? keys.find((k) => k.status === 'active' && timingSafeEqualStr(hashApiKey(raw), k.keyHash ?? '')) : null;
+      if (!key) return reply.code(401).send({ error: { code: 'UNAUTHORIZED', message: 'A valid FlowPro API key is required.' } });
+      key.lastUsed = iso(); await store.upsert('apiKeys', key);
+    }
+    if ((config.requirePostgres || !config.demoMode) && path.startsWith('/api/v1/admin')) {
+      const expected = process.env.ADMIN_API_TOKEN ?? '';
+      const provided = String(req.headers['x-admin-token'] ?? '');
+      if (!expected || !provided || !timingSafeEqualStr(expected, provided)) return reply.code(401).send({ error: { code: 'ADMIN_UNAUTHORIZED', message: 'Administrator authentication is required.' } });
+    }
+  });
   app.setErrorHandler((err: any, req, reply) => {
     const status = err.statusCode ?? (err instanceof z.ZodError ? 400 : 500);
-    if (status >= 500) console.error('[api]', err);
-    reply.code(status).send({ error: { code: err.code ?? (status === 400 ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR'), message: status >= 500 ? 'Internal server error. Please try again.' : err.message, details: err instanceof z.ZodError ? err.issues : undefined } });
+    if (status >= 500) console.error('[api]', redactSecrets(err.message));
+    reply.code(status).send({ error: { code: err.code ?? (status === 400 ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR'), message: status >= 500 ? 'Internal server error. Please try again.' : redactSecrets(err.message), details: err instanceof z.ZodError ? err.issues : undefined } });
   });
   app.setNotFoundHandler((req, reply) => reply.code(404).send({ error: { code: 'NOT_FOUND', message: `Route ${req.method} ${req.url} not found` } }));
   const parse = <T>(schema: z.ZodType<T>, body: any): T => schema.parse(body ?? {});
@@ -89,21 +129,14 @@ export async function buildApp(store: Store) {
   });
 
   // ---- dashboard / analytics / admin
-  app.get('/api/v1/dashboard', async () => {
-    const [wfs, exs, agents] = await Promise.all([store.list<any>('workflows'), store.list<any>('executions'), store.list<any>('agents')]);
-    return { stats: { workflows: wfs.length, activeWorkflows: wfs.filter(w => w.active).length, executions: wfs.reduce((a, w) => a + (w.executions ?? 0), 0), agents: agents.length, avgSuccessRate: wfs.length ? Math.round(wfs.reduce((a, w) => a + (w.successRate ?? 100), 0) / wfs.length * 10) / 10 : 100 }, recentWorkflows: wfs.slice(0, 6), recentExecutions: exs.slice(0, 6) };
-  });
-  app.get('/api/v1/analytics', async () => {
-    const [wfs, exs] = await Promise.all([store.list<any>('workflows'), store.list<any>('executions')]);
-    const byStatus: Record<string, number> = {}; exs.forEach(e => { byStatus[e.status] = (byStatus[e.status] ?? 0) + 1; });
-    return { workflows: wfs.length, executionsByStatus: byStatus, totalExecutions: wfs.reduce((a, w) => a + (w.executions ?? 0), 0), perWorkflow: wfs.map(w => ({ id: w.id, name: w.name, executions: w.executions, successRate: w.successRate })), growth: [{ month: 'Jul', executions: 4200 }, { month: 'Aug', executions: 5100 }, { month: 'Sep', executions: 4950 }, { month: 'Oct', executions: 6800 }, { month: 'Nov', executions: 7600 }, { month: 'Dec', executions: 8540 }] };
-  });
-  app.get('/api/v1/admin', async () => ({ metrics: { store: store.kind, demoMode: config.demoMode, uptimeSec: Math.round(process.uptime()) }, health: { status: 'ok', db: store.kind }, counts: { workflows: (await store.list('workflows')).length, executions: (await store.list('executions')).length, agents: (await store.list('agents')).length } }));
+  app.get('/api/v1/dashboard', async () => dashboardSnapshot(store));
+  app.get('/api/v1/analytics', async () => analyticsSnapshot(store));
+  app.get('/api/v1/admin', async () => adminSnapshot(store));
   app.get('/api/v1/admin/audit-logs', async (req: any) => paginate(await store.list('auditLogs'), req.query));
 
   // ---- workflows
   app.get('/api/v1/workflows', async (req: any) => {
-    let wfs = await store.list<any>('workflows');
+    let wfs = await withWorkflowMetrics(await store.list<any>('workflows'));
     const q = (req.query.q ?? req.query.search ?? '').toString().toLowerCase();
     if (q) wfs = wfs.filter(w => (w.name + w.description + (w.tags ?? []).join(' ')).toLowerCase().includes(q));
     if (req.query.status === 'active') wfs = wfs.filter(w => w.active);
@@ -116,17 +149,18 @@ export async function buildApp(store: Store) {
     const body = parse(workflowSchema, req.body);
     const definition: WorkflowDefinition = body.definition ?? { nodes: [{ id: 'manual-1', type: 'n-manual-trig', position: { x: 40, y: 40 }, data: { label: 'Manual Trigger', subtitle: 'One-click test run', iconKey: 'play', bg: '#F0E9FF', accent: '#8950F5', category: 'triggers' }, config: {} }], edges: [] };
     const errs = validateWorkflow(definition); if (errs.length) return reply.code(400).send({ error: { code: 'INVALID_WORKFLOW', message: errs.join(' '), details: errs } });
-    const wf = { id: uid('wf'), workspaceId: DEMO_WORKSPACE_ID, name: body.name, description: body.description ?? '', iconKey: body.iconKey ?? 'sparkles', color: body.color ?? '#8950F5', bg: body.bg ?? '#F0E9FF', active: body.active ?? false, archived: false, lastRun: 'Never', executions: 0, successRate: 100, nodesCount: definition.nodes.length, tags: body.tags ?? ['Custom'], updatedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }), folder: body.folder ?? 'General', definition, version: 1, createdAt: iso(), ...(body as any) };
-    wf.definition = definition; wf.nodesCount = definition.nodes.length;
+    const wf = { id: uid('wf'), workspaceId: DEMO_WORKSPACE_ID, name: body.name, description: body.description ?? '', iconKey: body.iconKey ?? 'sparkles', color: body.color ?? '#8950F5', bg: body.bg ?? '#F0E9FF', active: body.active ?? false, archived: false, lastRun: 'Never', executions: 0, successRate: null, nodesCount: definition.nodes.length, tags: body.tags ?? ['Custom'], updatedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }), folder: body.folder ?? 'General', definition, version: 1, createdAt: iso() };
     await store.upsert('workflows', wf); await store.upsert('workflowVersions', { id: `${wf.id}-v1`, workflowId: wf.id, version: 1, definition, createdAt: iso(), note: 'Created' });
     await audit('workflow.create', { id: wf.id }); return ok(reply, wf, 201);
   });
-  app.get('/api/v1/workflows/:id', async (req: any, reply) => { const w = await store.get('workflows', req.params.id); return w ?? reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } }); });
+  app.get('/api/v1/workflows/:id', async (req: any, reply) => { const w = await store.get('workflows', req.params.id); if (!w) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } }); return (await withWorkflowMetrics([w]))[0]; });
   app.patch('/api/v1/workflows/:id', async (req: any, reply) => {
     const w = await store.get<any>('workflows', req.params.id); if (!w) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
     const body = req.body ?? {};
     if (body.definition) { const errs = validateWorkflow(body.definition); if (errs.length) return reply.code(400).send({ error: { code: 'INVALID_WORKFLOW', message: errs.join(' '), details: errs } }); }
-    Object.assign(w, body, { id: w.id, updatedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) });
+    const mutableFields = ['name', 'description', 'definition', 'active', 'tags', 'folder', 'iconKey', 'color', 'bg'] as const;
+    for (const field of mutableFields) if (Object.prototype.hasOwnProperty.call(body, field)) (w as any)[field] = body[field];
+    w.updatedAt = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     if (body.definition) { w.nodesCount = body.definition.nodes.length; w.version = (w.version ?? 1) + 1; await store.upsert('workflowVersions', { id: `${w.id}-v${w.version}`, workflowId: w.id, version: w.version, definition: body.definition, createdAt: iso(), note: body.note ?? 'Saved from editor' }); }
     await store.upsert('workflows', w); await audit('workflow.update', { id: w.id }); return w;
   });
@@ -140,7 +174,7 @@ export async function buildApp(store: Store) {
   app.post('/api/v1/workflows/import', async (req: any, reply) => {
     const body = req.body ?? {}; const def = body.definition ?? body;
     if (!def?.nodes) return reply.code(400).send({ error: { code: 'VALIDATION_ERROR', message: 'Import payload must contain a workflow definition with nodes[].' } });
-    const wf = { id: uid('wf'), workspaceId: DEMO_WORKSPACE_ID, name: body.name ?? 'Imported Workflow', description: body.description ?? 'Imported via FlowPro import.', iconKey: 'sparkles', color: '#8950F5', bg: '#F0E9FF', active: false, archived: false, lastRun: 'Never', executions: 0, successRate: 100, nodesCount: def.nodes.length, tags: ['Imported'], updatedAt: 'Just now', folder: 'General', definition: def, version: 1, createdAt: iso() };
+    const wf = { id: uid('wf'), workspaceId: DEMO_WORKSPACE_ID, name: body.name ?? 'Imported Workflow', description: body.description ?? 'Imported via FlowPro import.', iconKey: 'sparkles', color: '#8950F5', bg: '#F0E9FF', active: false, archived: false, lastRun: 'Never', executions: 0, successRate: null, nodesCount: def.nodes.length, tags: ['Imported'], updatedAt: 'Just now', folder: 'General', definition: def, version: 1, createdAt: iso() };
     const errs = validateWorkflow(def); if (errs.length) return reply.code(400).send({ error: { code: 'INVALID_WORKFLOW', message: errs.join(' '), details: errs } });
     await store.upsert('workflows', wf); return ok(reply, wf, 201);
   });
@@ -175,17 +209,28 @@ export async function buildApp(store: Store) {
   // ---- agents + tools
   const runTool = async (toolName: string, input: string) => {
     if (/calc/i.test(toolName)) { const m = input.match(/([\d.]+)\s*([+\-*/x×])\s*([\d.]+)/); if (!m) throw new Error('Calculator tool expects e.g. "12 * 8".'); const a = Number(m[1]), b = Number(m[3]); const r = m[2] === '+' ? a + b : m[2] === '-' ? a - b : ['*', 'x', '×'].includes(m[2]) ? a * b : a / b; return { tool: toolName, result: r, input }; }
-    if (/http/i.test(toolName)) { const url = input.trim(); const u = await assertSafeOutboundUrl(url); const r = await fetch(u, { signal: AbortSignal.timeout(10000) }); const text = await r.text(); return { tool: toolName, status: r.status, body: text.slice(0, 2000) }; }
-    return { tool: toolName, mode: config.demoMode ? 'demo' : 'unavailable', note: `${toolName} has no live adapter configured${config.demoMode ? ' — simulated in Demo Mode.' : '.'}`, input: input.slice(0, 200) };
+    if (/http/i.test(toolName)) {
+      const url = input.trim();
+      const response = await (await import('./security.js')).safeFetch(url, { timeoutMs: 10_000, maxResponseBytes: 2048 });
+      const text = await response.text();
+      return { tool: toolName, mode: 'live', status: response.status, body: text.slice(0, 2000) };
+    }
+    return { tool: toolName, mode: 'unavailable', note: `${toolName} has no live adapter configured. No result was simulated.`, input: input.slice(0, 200) };
   };
   app.get('/api/v1/agents', async (req: any) => paginate(await store.list('agents'), req.query));
   app.post('/api/v1/agents', async (req: any, reply) => {
     const body = parse(agentSchema, req.body);
-    const ag = { id: uid('ag'), workspaceId: DEMO_WORKSPACE_ID, name: body.name, description: body.description ?? '', model: body.model ?? 'GPT-4o', systemPrompt: body.systemPrompt ?? `You are ${body.name}, a helpful FlowPro AI agent.`, temperature: 0.4, maxTokens: 2048, memoryType: 'buffer', memoryWindow: 10, outputFormat: 'text', personality: 'Helpful, clear, concise', tools: (body as any).tools ?? [{ id: 't-web', name: 'Web Search', iconKey: 'http', enabled: true }], knowledgeSources: [], variables: [{ key: 'workspace', value: 'Demo' }], connectedAgentIds: [], runs: 0, status: 'draft', updatedAt: 'Just now', createdAt: iso(), ...(body as any) };
-    ag.id = ag.id; await store.upsert('agents', ag); await audit('agent.create', { id: ag.id }); return ok(reply, ag, 201);
+    const ag = { id: uid('ag'), workspaceId: DEMO_WORKSPACE_ID, name: body.name, description: body.description ?? '', model: body.model ?? 'GPT-4o', systemPrompt: body.systemPrompt ?? `You are ${body.name}, a helpful FlowPro AI agent.`, temperature: 0.4, maxTokens: 2048, memoryType: 'buffer', memoryWindow: 10, outputFormat: 'text', personality: 'Helpful, clear, concise', tools: Array.isArray((body as any).tools) ? (body as any).tools : [{ id: 't-web', name: 'Web Search', iconKey: 'http', enabled: true }], knowledgeSources: [], variables: [{ key: 'workspace', value: 'Demo' }], connectedAgentIds: [], runs: 0, status: 'draft', updatedAt: 'Just now', createdAt: iso() };
+    await store.upsert('agents', ag); await audit('agent.create', { id: ag.id }); return ok(reply, ag, 201);
   });
   app.get('/api/v1/agents/:id', async (req: any, reply) => { const a = await store.get('agents', req.params.id); return a ?? reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } }); });
-  app.patch('/api/v1/agents/:id', async (req: any, reply) => { const a = await store.get<any>('agents', req.params.id); if (!a) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } }); Object.assign(a, req.body ?? {}, { id: a.id, updatedAt: 'Just now' }); await store.upsert('agents', a); return a; });
+  app.patch('/api/v1/agents/:id', async (req: any, reply) => {
+    const a = await store.get<any>('agents', req.params.id); if (!a) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
+    const body = req.body ?? {};
+    const mutableFields = ['name', 'description', 'model', 'systemPrompt', 'temperature', 'maxTokens', 'memoryType', 'memoryWindow', 'outputFormat', 'personality', 'tools', 'knowledgeSources', 'variables', 'connectedAgentIds', 'status'] as const;
+    for (const field of mutableFields) if (Object.prototype.hasOwnProperty.call(body, field)) a[field] = body[field];
+    a.updatedAt = 'Just now'; await store.upsert('agents', a); return a;
+  });
   app.delete('/api/v1/agents/:id', async (req: any, reply) => { const gone = await store.remove('agents', req.params.id); return gone ? ok(reply, { ok: true }) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } }); });
   app.post('/api/v1/agents/:id/test', async (req: any, reply) => {
     const a = await store.get<any>('agents', req.params.id); if (!a) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
@@ -212,12 +257,14 @@ export async function buildApp(store: Store) {
 
   // ---- integrations & credentials
   const integrationLiveStatus = (i: any) => {
-    if (i.id === 'int-http' || i.id === 'int-webhook') return { ...i, connected: true, status: 'connected', mode: 'live' };
+    if (i.id === 'int-http' || i.id === 'int-webhook') return { ...stripInternal(i), connected: true, status: 'connected', mode: 'live' };
     const env = i.credentialEnv; const hasEnv = env ? Boolean(process.env[env]) : false;
-    if (i._demoConnected) return { ...stripInternal(i), connected: true, status: 'connected', mode: 'demo', accountLabel: i.accountLabel ?? 'Demo connection (no live credential)' };
-    return { ...stripInternal(i), connected: hasEnv, status: hasEnv ? 'connected' : 'configuration-required', mode: hasEnv ? 'live' : 'configuration-required', accountLabel: hasEnv ? i.accountLabel ?? 'Configured via environment' : undefined };
+    if (i._demoConnected) return { ...stripInternal(i), connected: true, status: 'demo-connected', mode: 'demo', accountLabel: i.accountLabel ?? 'Demo connection (no live credential)' };
+    if (i._credentialStored) return { ...stripInternal(i), connected: false, status: 'credential-stored', mode: 'unverified', accountLabel: i.accountLabel ?? 'Credential stored — test required' };
+    if (hasEnv) return { ...stripInternal(i), connected: false, status: 'configured-unverified', mode: 'live', accountLabel: i.accountLabel ?? 'Configured via environment — test required' };
+    return { ...stripInternal(i), connected: false, status: 'configuration-required', mode: 'configuration-required', accountLabel: undefined };
   };
-  const stripInternal = (i: any) => { const { _demoConnected, ...rest } = i ?? {}; return rest; };
+  const stripInternal = (i: any) => { const { _demoConnected, _credentialStored, ...rest } = i ?? {}; return rest; };
   app.get('/api/v1/integrations', async () => (await store.list<any>('integrations')).map(integrationLiveStatus));
   app.get('/api/v1/integrations/connections', async () => (await store.list<any>('integrations')).map(i => ({ id: i.id, name: i.name, status: integrationLiveStatus(i).status, mode: integrationLiveStatus(i).mode })));
   app.get('/api/v1/integrations/:id', async (req: any, reply) => { const i = await store.get<any>('integrations', req.params.id); return i ? integrationLiveStatus(i) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Integration not found' } }); });
@@ -227,8 +274,8 @@ export async function buildApp(store: Store) {
     if (secret) {
       const cred = { id: uid('cred'), workspaceId: DEMO_WORKSPACE_ID, integrationId: i.id, name: i.name, kind: i.authType, encrypted: encryptSecret(String(secret)), masked: maskSecret(String(secret)), status: 'active', createdAt: iso() };
       await store.upsert('credentials', cred); await audit('integration.connect', { id: i.id });
-      i._demoConnected = false; i.accountLabel = cred.masked; i.lastSynced = 'Just now'; await store.upsert('integrations', i);
-      return { ...integrationLiveStatus(i), connected: true, status: 'connected', mode: 'live', note: 'Credential encrypted at rest (AES-256-GCM). Live API verification happens on first use / test.' };
+      i._demoConnected = false; i._credentialStored = true; i.connected = false; i.status = 'credential-stored'; i.accountLabel = cred.masked; i.lastSynced = undefined; await store.upsert('integrations', i);
+      return { ...integrationLiveStatus(i), note: 'Credential encrypted at rest (AES-256-GCM). The connection is not verified until Test Connection succeeds.' };
     }
     if (i.id === 'int-http' || i.id === 'int-webhook') { i.connected = true; await store.upsert('integrations', i); return integrationLiveStatus(i); }
     if (config.demoMode) { i._demoConnected = true; i.accountLabel = 'Demo connection'; i.lastSynced = 'Just now'; await store.upsert('integrations', i); await audit('integration.connect.demo', { id: i.id }); return { ...integrationLiveStatus(i), note: 'Demo Mode connection only — no real credential was provided or verified.' }; }
@@ -238,8 +285,17 @@ export async function buildApp(store: Store) {
   app.post('/api/v1/integrations/:id/test', async (req: any, reply) => {
     const i = await store.get<any>('integrations', req.params.id); if (!i) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Integration not found' } });
     const live = integrationLiveStatus(i);
-    if (i.id === 'int-telegram' && process.env.TELEGRAM_BOT_TOKEN) { const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getMe`); const d: any = await r.json().catch(() => ({})); return { ok: r.ok && d.ok, live: true, detail: d.result?.username ?? `HTTP ${r.status}` }; }
-    if (i.id === 'int-slack' && process.env.SLACK_BOT_TOKEN) { const r = await fetch('https://slack.com/api/auth.test', { headers: { authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` } }); const d: any = await r.json().catch(() => ({})); return { ok: Boolean(d.ok), live: true, detail: d.error ?? d.team ?? 'authorized' }; }
+    if (i.id === 'int-telegram' && process.env.TELEGRAM_BOT_TOKEN) {
+      const token = process.env.TELEGRAM_BOT_TOKEN;
+      const response = await (await import('./security.js')).safeFetch(`https://api.telegram.org/bot${token}/getMe`, { timeoutMs: 15_000, maxResponseBytes: 65_536 });
+      const data: any = await response.json().catch(() => ({}));
+      return { ok: response.ok && data.ok === true, live: true, detail: data.ok ? data.result?.username ?? 'Telegram authorized' : data.description ?? `HTTP ${response.status}` };
+    }
+    if (i.id === 'int-slack' && process.env.SLACK_BOT_TOKEN) {
+      const response = await (await import('./security.js')).safeFetch('https://slack.com/api/auth.test', { headers: { authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeoutMs: 15_000, maxResponseBytes: 65_536 });
+      const data: any = await response.json().catch(() => ({}));
+      return { ok: response.ok && data.ok === true, live: true, detail: data.error ?? data.team ?? 'Slack authorized' };
+    }
     if (live.mode === 'demo') return { ok: true, live: false, mode: 'demo', detail: 'Demo Mode: no live credential configured — connection was NOT verified against the real service.' };
     if (live.connected) return { ok: true, live: false, mode: live.mode, detail: 'Credential present via environment; provider-specific live check runs on first use.' };
     return reply.code(422).send({ error: { code: 'CONFIGURATION_REQUIRED', message: `${i.name} is not configured. Provide a credential (${i.credentialEnv ?? 'see docs'}) or connect in Demo Mode.` } });
@@ -253,6 +309,13 @@ export async function buildApp(store: Store) {
     await store.upsert('credentials', cred); await audit('credential.create', { id: cred.id, name }); return ok(reply, publicCred(cred), 201);
   });
   app.delete('/api/v1/credentials/:id', async (req: any, reply) => { const gone = await store.remove('credentials', req.params.id); return gone ? ok(reply, { ok: true }) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Credential not found' } }); });
+  app.post('/api/v1/credentials/:id/rotate', async (req: any, reply) => {
+    const cred = await store.get<any>('credentials', req.params.id);
+    if (!cred) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Credential not found' } });
+    if (!req.body?.secret) return reply.code(400).send({ error: { code: 'VALIDATION_ERROR', message: 'A replacement secret is required.' } });
+    cred.encrypted = encryptSecret(String(req.body.secret)); cred.masked = maskSecret(String(req.body.secret)); cred.rotatedAt = iso(); cred.updatedAt = iso();
+    await store.upsert('credentials', cred); await audit('credential.rotate', { id: cred.id }); return publicCred(cred);
+  });
 
   // ---- API keys
   app.get('/api/v1/api-keys', async () => (await store.list<any>('apiKeys')).map(publicKey));
@@ -264,48 +327,21 @@ export async function buildApp(store: Store) {
   });
   app.delete('/api/v1/api-keys/:id', async (req: any, reply) => { const gone = await store.remove('apiKeys', req.params.id); return gone ? ok(reply, { ok: true }) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'API key not found' } }); });
 
-  // ---- webhooks (management + receiver)
-  app.get('/api/v1/webhooks', async () => (await store.list<any>('webhooks')).map(w => ({ ...w, secretEncrypted: undefined, url: `${config.publicBaseUrl}/hooks/${w.token}` })));
-  app.post('/api/v1/webhooks', async (req: any, reply) => {
-    const token = crypto.randomBytes(12).toString('hex');
-    const secret = req.body?.secret ? encryptSecret(String(req.body.secret)) : null;
-    const wh = { id: uid('wh'), workspaceId: DEMO_WORKSPACE_ID, workflowId: req.body?.workflowId ?? null, name: req.body?.name ?? 'Webhook', token, path: `/hooks/${token}`, method: (req.body?.method ?? 'POST').toUpperCase(), active: true, secretEncrypted: secret, createdAt: iso() };
-    await store.upsert('webhooks', wh); return ok(reply, { ...wh, secretEncrypted: undefined, url: `${config.publicBaseUrl}${wh.path}` }, 201);
-  });
-  app.get('/api/v1/webhooks/:id/events', async (req: any) => (await store.list<any>('webhookEvents')).filter(e => e.webhookId === req.params.id));
-  app.patch('/api/v1/webhooks/:id', async (req: any, reply) => { const w = await store.get<any>('webhooks', req.params.id); if (!w) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Webhook not found' } }); if (typeof req.body?.active === 'boolean') w.active = req.body.active; if (req.body?.name) w.name = req.body.name; await store.upsert('webhooks', w); return { ...w, secretEncrypted: undefined }; });
-  app.delete('/api/v1/webhooks/:id', async (req: any, reply) => { const gone = await store.remove('webhooks', req.params.id); return gone ? ok(reply, { ok: true }) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Webhook not found' } }); });
-
-  const receiveWebhook = async (token: string, req: any, reply: any) => {
-    const whs = await store.list<any>('webhooks'); const wh = whs.find(w => w.token === token);
-    if (!wh || !wh.active) return reply.code(404).send({ error: { code: 'WEBHOOK_NOT_FOUND', message: 'Webhook not found or inactive.' } });
-    if (!['POST', 'GET', 'PUT'].includes(req.method) || (wh.method && req.method !== wh.method && req.method !== 'GET')) { /* method mismatch tolerated for GET health checks */ }
-    const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
-    if (wh.secretEncrypted) {
-      const secret = decryptSecret(wh.secretEncrypted);
-      const sig = String(req.headers['x-flowpro-signature'] ?? req.headers['x-hub-signature-256'] ?? '').replace(/^sha256=/, '');
-      if (!sig || !timingSafeEqualStr(sig, signHmac(secret, rawBody))) return reply.code(401).send({ error: { code: 'BAD_SIGNATURE', message: 'Webhook signature verification failed.' } });
-    }
-    const dedupeKey = String(req.headers['idempotency-key'] ?? req.headers['x-event-id'] ?? '');
-    if (dedupeKey) { const dup = (await store.list<any>('webhookEvents')).find(e => e.dedupeKey === dedupeKey && e.webhookId === wh.id); if (dup) return ok(reply, { ok: true, deduplicated: true, eventId: dup.id }); }
-    const ev = { id: uid('evt'), webhookId: wh.id, workflowId: wh.workflowId, dedupeKey: dedupeKey || null, payload: req.body ?? {}, query: req.query, receivedAt: iso(), status: 'received' };
-    await store.upsert('webhookEvents', ev);
-    let executionId: string | null = null;
-    if (wh.workflowId) {
-      const wf = await store.get<any>('workflows', wh.workflowId);
-      if (wf) {
-        const ex = { id: uid('exec'), displayId: `#wf_${Date.now().toString().slice(-6)}`, workspaceId: DEMO_WORKSPACE_ID, workflowId: wf.id, workflowName: wf.name, status: 'pending', startedAt: new Date().toLocaleString(), startedAtIso: iso(), durationSec: 0, stepsCompleted: 0, totalSteps: wf.definition?.nodes?.length ?? 0, errorsCount: 0, trigger: 'Webhook', logs: [], inputData: { ...(typeof req.body === 'object' ? req.body : { body: req.body }), _query: req.query }, outputData: {} };
-        await store.upsert('executions', ex); executionId = ex.id;
-        await queue.enqueue({ id: uid('job'), type: 'execute-workflow', executionId: ex.id, status: 'pending', attempts: 0, maxAttempts: 3, createdAt: iso() });
-      }
-    }
-    broadcast('webhook', { webhookId: wh.id, eventId: ev.id, executionId });
-    return ok(reply, { ok: true, eventId: ev.id, executionId, accepted: true }, 202);
-  };
-  app.post('/hooks/:token', async (req: any, reply) => receiveWebhook(req.params.token, req, reply));
-  app.get('/hooks/:token', async (req: any, reply) => receiveWebhook(req.params.token, req, reply));
-  app.put('/hooks/:token', async (req: any, reply) => receiveWebhook(req.params.token, req, reply));
-  app.post('/api/v1/webhooks/:id/events', async (req: any, reply) => { const wh = await store.get<any>('webhooks', req.params.id); if (!wh) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Webhook not found' } }); return receiveWebhook(wh.token, req, reply); });
+  // ---- webhooks (management, signed receiver and outgoing delivery)
+  app.get('/api/v1/webhooks', async () => webhooks.list());
+  app.post('/api/v1/webhooks', async (req: any, reply) => ok(reply, await webhooks.create(req.body ?? {}), 201));
+  app.get('/api/v1/webhooks/:id', async (req: any, reply) => { const webhook = await webhooks.get(req.params.id); return webhook ?? reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Webhook not found' } }); });
+  app.patch('/api/v1/webhooks/:id', async (req: any) => webhooks.update(req.params.id, req.body ?? {}));
+  app.delete('/api/v1/webhooks/:id', async (req: any, reply) => { const gone = await webhooks.remove(req.params.id); return gone ? ok(reply, { ok: true }) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Webhook not found' } }); });
+  app.get('/api/v1/webhooks/:id/events', async (req: any) => webhooks.events(req.params.id));
+  app.post('/api/v1/webhooks/:id/dispatch', async (req: any) => webhooks.dispatch(req.params.id, req.body?.payload ?? req.body ?? {}));
+  app.post('/api/v1/webhooks/:id/test', async (req: any) => webhooks.dispatch(req.params.id, req.body?.payload ?? { test: true }));
+  app.post('/hooks/:token', async (req: any, reply) => webhooks.receive(req.params.token, req, reply));
+  app.get('/hooks/:token', async (req: any, reply) => webhooks.receive(req.params.token, req, reply));
+  app.put('/hooks/:token', async (req: any, reply) => webhooks.receive(req.params.token, req, reply));
+  app.patch('/hooks/:token', async (req: any, reply) => webhooks.receive(req.params.token, req, reply));
+  app.delete('/hooks/:token', async (req: any, reply) => webhooks.receive(req.params.token, req, reply));
+  app.post('/api/v1/webhooks/:id/events', async (req: any, reply) => { const webhook = await store.get<any>('webhooks', req.params.id); if (!webhook) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Webhook not found' } }); return webhooks.receive(webhook.token, req, reply); });
 
   // ---- executions
   app.get('/api/v1/executions', async (req: any) => {
@@ -319,7 +355,7 @@ export async function buildApp(store: Store) {
   app.post('/api/v1/executions/:id/retry', async (req: any, reply) => {
     const old = await store.get<any>('executions', req.params.id); if (!old) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Execution not found' } });
     const wf = await store.get<any>('workflows', old.workflowId); if (!wf) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Workflow not found' } });
-    const ex = { ...structuredClone(old), id: uid('exec'), displayId: `#wf_${Date.now().toString().slice(-6)}`, status: 'pending', startedAtIso: iso(), logs: [], outputData: {}, errorMessage: undefined, retryOf: old.id, _cancelRequested: false };
+    const ex = { ...structuredClone(old), id: uid('exec'), displayId: `#wf_${Date.now().toString().slice(-6)}`, status: 'pending', startedAtIso: iso(), logs: [], outputData: {}, nodeOutputs: {}, resumeState: undefined, waitingOn: undefined, resumeAt: undefined, completedAt: undefined, errorMessage: undefined, retryOf: old.id, _counterRecorded: false };
     delete ex._cancelRequested;
     await store.upsert('executions', ex);
     await queue.enqueue({ id: uid('job'), type: 'execute-workflow', executionId: ex.id, status: 'pending', attempts: 0, maxAttempts: 3, createdAt: iso() });
@@ -327,27 +363,33 @@ export async function buildApp(store: Store) {
   });
   app.post('/api/v1/executions/:id/cancel', async (req: any, reply) => {
     const ex = await store.get<any>('executions', req.params.id); if (!ex) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Execution not found' } });
-    ex._cancelRequested = true;
-    if (['pending', 'running', 'waiting'].includes(ex.status)) { ex.status = 'failed'; ex.errorMessage = 'Cancelled by user.'; }
+    await queue.cancel(ex.id);
+    if (['pending', 'running', 'waiting'].includes(ex.status)) { ex.status = 'cancelled'; ex.errorMessage = 'Cancelled by user.'; ex.completedAt = iso(); }
     await store.upsert('executions', ex); broadcast('execution', { id: ex.id, status: ex.status });
     return ex;
   });
   app.post('/api/v1/executions/:id/resume', async (req: any, reply) => {
     const ex = await store.get<any>('executions', req.params.id); if (!ex) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Execution not found' } });
     if (ex.status !== 'waiting') return reply.code(409).send({ error: { code: 'NOT_WAITING', message: 'Execution is not waiting.' } });
-    const wf = await store.get<any>('workflows', ex.workflowId);
-    if (wf) { const res = await runWorkflow(wf.definition, { input: ex.inputData ?? {} }); Object.assign(ex, { status: res.status, logs: [...(ex.logs ?? []), ...res.logs], outputData: res.outputData, nodeOutputs: res.nodeOutputs, stepsCompleted: res.stepsCompleted, totalSteps: res.totalSteps, errorMessage: res.errorMessage }); await store.upsert('executions', ex); }
-    return ex;
+    const job = await queue.resumeExecution(ex.id); return ok(reply, { ...ex, resumeJobId: job.id, status: 'waiting' }, 202);
   });
 
   // ---- schedules
   app.get('/api/v1/schedules', async () => store.list('schedules'));
   app.post('/api/v1/schedules', async (req: any, reply) => {
     const cron = presetToCron(String(req.body?.cron ?? req.body?.interval ?? '0 * * * *'));
-    const s = { id: uid('sched'), workspaceId: DEMO_WORKSPACE_ID, workflowId: req.body?.workflowId ?? null, cron, timezone: req.body?.timezone ?? 'Asia/Dhaka', active: req.body?.active ?? true, nextRunAt: nextCronRun(cron)?.toISOString() ?? null, lastRunAt: null, createdAt: iso() };
+    const timezone = validateTimezone(String(req.body?.timezone ?? 'Asia/Dhaka'));
+    const nextRun = nextCronRun(cron, new Date(), timezone);
+    if (!nextRun) return reply.code(400).send({ error: { code: 'INVALID_CRON', message: 'Invalid cron expression.' } });
+    const s = { id: uid('sched'), workspaceId: DEMO_WORKSPACE_ID, workflowId: req.body?.workflowId ?? null, cron, timezone, active: req.body?.active ?? true, nextRunAt: nextRun.toISOString(), lastRunAt: null, createdAt: iso() };
     await store.upsert('schedules', s); return ok(reply, { ...s, nextRunPreview: s.nextRunAt }, 201);
   });
-  app.patch('/api/v1/schedules/:id', async (req: any, reply) => { const s = await store.get<any>('schedules', req.params.id); if (!s) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Schedule not found' } }); Object.assign(s, req.body); if (s.cron) s.nextRunAt = nextCronRun(presetToCron(s.cron))?.toISOString() ?? null; await store.upsert('schedules', s); return s; });
+  app.patch('/api/v1/schedules/:id', async (req: any, reply) => {
+    const s = await store.get<any>('schedules', req.params.id); if (!s) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Schedule not found' } });
+    const body = req.body ?? {};
+    for (const field of ['cron', 'timezone', 'active', 'workflowId'] as const) if (Object.prototype.hasOwnProperty.call(body, field)) s[field] = body[field];
+    s.timezone = validateTimezone(String(s.timezone ?? 'UTC')); const next = nextCronRun(presetToCron(s.cron), new Date(), s.timezone); if (!next) return reply.code(400).send({ error: { code: 'INVALID_CRON', message: 'Invalid cron expression or timezone.' } }); s.nextRunAt = next.toISOString(); await store.upsert('schedules', s); return s;
+  });
   app.delete('/api/v1/schedules/:id', async (req: any, reply) => { const gone = await store.remove('schedules', req.params.id); return gone ? ok(reply, { ok: true }) : reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Schedule not found' } }); });
 
   // ---- templates
@@ -364,13 +406,15 @@ export async function buildApp(store: Store) {
   app.post('/api/v1/templates/:id/import', async (req: any, reply) => {
     const t = await store.get<any>('templates', req.params.id); if (!t) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Template not found' } });
     const definition: WorkflowDefinition = t.definition ?? { nodes: [{ id: 'manual-1', type: 'n-manual-trig', data: { label: 'Manual Trigger', iconKey: 'play', bg: '#F0E9FF', accent: '#8950F5', category: 'triggers' }, config: {} }], edges: [] };
-    const wf = { id: uid('wf'), workspaceId: DEMO_WORKSPACE_ID, name: req.body?.name ?? t.name, description: `Created from template "${t.name}". ${t.description}`, iconKey: t.iconKey, color: t.color, bg: t.bg, active: false, archived: false, lastRun: 'Never', executions: 0, successRate: 100, nodesCount: definition.nodes.length, tags: ['Template', t.category], updatedAt: 'Just now', folder: 'General', definition, version: 1, createdAt: iso(), fromTemplateId: t.id };
+    const wf = { id: uid('wf'), workspaceId: DEMO_WORKSPACE_ID, name: req.body?.name ?? t.name, description: `Created from template "${t.name}". ${t.description}`, iconKey: t.iconKey, color: t.color, bg: t.bg, active: false, archived: false, lastRun: 'Never', executions: 0, successRate: null, nodesCount: definition.nodes.length, tags: ['Template', t.category], updatedAt: 'Just now', folder: 'General', definition, version: 1, createdAt: iso(), fromTemplateId: t.id };
     t.uses = (t.uses ?? 0) + 1; await store.upsert('templates', t); await store.upsert('workflows', wf);
     return ok(reply, wf, 201);
   });
   app.post('/api/v1/templates', async (req: any, reply) => {
-    const t = { id: uid('tpl'), workspaceId: DEMO_WORKSPACE_ID, name: req.body?.name ?? 'My Template', description: req.body?.description ?? '', category: req.body?.category ?? 'productivity', iconKey: 'sparkles', color: '#8950F5', bg: '#F0E9FF', uses: 0, rating: 5, steps: [], features: [], mine: true, definition: req.body?.definition ?? null, ...(req.body ?? {}) };
-    t.id = t.id; await store.upsert('templates', t); return ok(reply, t, 201);
+    const body = req.body ?? {};
+    if (body.definition && (!Array.isArray(body.definition.nodes) || !Array.isArray(body.definition.edges))) return reply.code(400).send({ error: { code: 'VALIDATION_ERROR', message: 'Template definition must contain nodes[] and edges[].' } });
+    const t = { id: uid('tpl'), workspaceId: DEMO_WORKSPACE_ID, name: String(body.name ?? 'My Template').slice(0, 120), description: String(body.description ?? '').slice(0, 2000), category: String(body.category ?? 'productivity').slice(0, 60), iconKey: 'sparkles', color: '#8950F5', bg: '#F0E9FF', uses: 0, rating: 5, steps: [], features: [], mine: true, definition: body.definition ?? null };
+    await store.upsert('templates', t); await audit('template.create', { id: t.id }); return ok(reply, t, 201);
   });
 
   // ---- notifications
@@ -389,27 +433,13 @@ export async function buildApp(store: Store) {
     await audit('billing.demo-plan', { plan: req.body?.plan }); return { ok: true, mode: 'demo', plan: req.body?.plan ?? 'Free', message: 'Demo Workspace plan preview updated. No payment was processed.' };
   });
 
-  // scheduler tick (due schedules -> enqueue executions)
-  const tick = setInterval(async () => {
-    try {
-      const schedules = await store.list<any>('schedules');
-      for (const s of schedules.filter(x => x.active && x.workflowId)) {
-        if (s.nextRunAt && Date.parse(s.nextRunAt) <= Date.now()) {
-          const wf = await store.get<any>('workflows', s.workflowId);
-          if (wf) {
-            const ex = { id: uid('exec'), displayId: `#wf_${Date.now().toString().slice(-6)}`, workspaceId: DEMO_WORKSPACE_ID, workflowId: wf.id, workflowName: wf.name, status: 'pending', startedAt: new Date().toLocaleString(), startedAtIso: iso(), durationSec: 0, stepsCompleted: 0, totalSteps: wf.definition?.nodes?.length ?? 0, errorsCount: 0, trigger: 'Schedule', logs: [], inputData: {}, outputData: {} };
-            await store.upsert('executions', ex); await queue.enqueue({ id: uid('job'), type: 'execute-workflow', executionId: ex.id, status: 'pending', attempts: 0, maxAttempts: 3, createdAt: iso() });
-          }
-          s.lastRunAt = iso(); s.nextRunAt = nextCronRun(s.cron)?.toISOString() ?? null; await store.upsert('schedules', s);
-        }
-      }
-    } catch {}
-  }, 5000);
-  tick.unref?.();
-  app.addHook('onClose', async () => { clearInterval(tick); queue.stop(); });
+  await registerIntegrationRoutes(app, { store, mcp, oauth, connectors, customApis, vectors, queue, audit });
+  const scheduler = new Scheduler(store, (job) => queue.enqueue(job));
+  app.addHook('onClose', async () => { scheduler.stop(); await queue.stop(); await mcp.close(); await vectors.close(); await store.close?.(); });
 
   queue.start();
-  return { app, queue, broadcast, sseClients };
+  scheduler.start();
+  return { app, queue, scheduler, mcp, oauth, connectors, customApis, vectors, broadcast, sseClients };
 }
 
 function openapiSpec() {

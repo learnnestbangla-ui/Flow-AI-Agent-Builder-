@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -19,27 +19,36 @@ import type {
   ApiKeyItem,
   ModalType,
   PageRoute,
+  TemplateItem,
   WorkflowItem,
 } from '../../types/flowpro';
 import { validateWorkflowName } from '../../utils/flowHelpers';
 import { ExecutionStatusBadge } from '../ui/ClayPrimitives';
 import { ServiceIcon } from '../ui/ServiceIcon';
+import * as api from '../../services/api';
+
+function downloadFile(filename: string, content: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 interface ModalHostProps {
   modal: ModalType;
   onClose: () => void;
   onNavigate: (route: PageRoute) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
-  onCreateWorkflow: (name: string, description: string) => void;
+  onCreateWorkflow: (name: string, description: string, definition?: Record<string, unknown>) => void;
   onRenameWorkflow: (id: string, name: string) => void;
   onDuplicateWorkflow: (wf: WorkflowItem) => void;
   onDeleteWorkflow: (id: string) => void;
   onCreateAgent: (name: string, model: string, description: string) => void;
   onDeleteAgent: (id: string) => void;
-  onToggleIntegration: (id: string, connected: boolean) => void;
-  onCreateApiKey: (name: string, scope: string) => void;
+  onToggleIntegration: (id: string, connected: boolean, credential?: string) => void;
+  onCreateApiKey: (name: string, scope: string) => Promise<ApiKeyItem & { apiKey?: string; warning?: string }>;
   onDeleteApiKey: (id: string) => void;
   onUseTemplate: (name: string) => void;
+  onTemplateCreated?: (template: TemplateItem) => void;
   onRetryExecution: (id: string) => void;
   onCancelExecution: (id: string) => void;
   onSelectPlan: (planName: string) => void;
@@ -98,12 +107,33 @@ export function ModalHost(props: ModalHostProps) {
   const [exportFormat, setExportFormat] = useState<'JSON' | 'PNG' | 'PDF'>('JSON');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [importText, setImportText] = useState('');
+  const [customApiEndpoint, setCustomApiEndpoint] = useState('/');
+  const [customApiAuth, setCustomApiAuth] = useState('none');
+  const [customApiSecret, setCustomApiSecret] = useState('');
+  const [createdApiKey, setCreatedApiKey] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [templateWorkflows, setTemplateWorkflows] = useState<any[]>([]);
+  const [templateWorkflowId, setTemplateWorkflowId] = useState('');
+  useEffect(() => {
+    setTextA(''); setTextB(''); setImportText(''); setCustomApiSecret(''); setCreatedApiKey('');
+    setActionBusy(false); setErrorMsg(null);
+  }, [modal?.type]);
+  useEffect(() => {
+    if (modal?.type === 'save-template') void api.listWorkflows().then((items) => { setTemplateWorkflows(items); setTemplateWorkflowId((current) => current || items[0]?.id || ''); }).catch((error: Error) => setErrorMsg(error.message));
+  }, [modal?.type]);
 
   if (!modal) return null;
 
   const resetAndClose = () => {
     setTextA('');
     setTextB('');
+    setImportText('');
+    setCustomApiEndpoint('/');
+    setCustomApiAuth('none');
+    setCustomApiSecret('');
+    setCreatedApiKey('');
+    setActionBusy(false);
     setErrorMsg(null);
     onClose();
   };
@@ -271,120 +301,81 @@ export function ModalHost(props: ModalHostProps) {
   }
 
   if (modal.type === 'share-workflow') {
-    const url = `https://flowpro.app/workflow/${modal.workflowName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 18)}`;
     return (
-      <ModalFrame
-        title="Share Workflow"
-        subtitle="Share your workflow with others"
-        onClose={resetAndClose}
-      >
+      <ModalFrame title="Share Workflow" subtitle="Workflow sharing is not configured" onClose={resetAndClose}>
+        <p className="text-sm text-[#757282] dark:text-[#B7B3C7] mb-5">
+          No public share link or external sharing connection exists for “{modal.workflowName}”. Export the workflow JSON instead; no share URL was generated.
+        </p>
         <div className="flex items-center gap-2 mb-5">
-          <input readOnly value={url} aria-label="Share link" className="clay-input flex-1 h-11 px-3 text-xs font-mono" />
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(url).catch(() => {});
-              onToast('Share link copied to clipboard', 'success');
-            }}
-            className="clay-btn-primary px-4 h-11 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <Copy size={14} /> Copy
-          </button>
+          <input readOnly value="Sharing unavailable" aria-label="Share link" className="clay-input flex-1 h-11 px-3 text-xs font-mono" />
+          <button type="button" disabled className="clay-btn-secondary px-4 h-11 text-xs font-bold cursor-not-allowed opacity-60 shrink-0"><Copy size={14} className="inline mr-1" /> Copy</button>
         </div>
-        <div className="flex items-center justify-center gap-3 mb-5">
+        <div className="flex flex-wrap items-center justify-center gap-3 mb-5">
           {['X / Twitter', 'Facebook', 'LinkedIn', 'Telegram'].map((ch) => (
-            <button
-              key={ch}
-              type="button"
-              onClick={() => onToast(`Opened ${ch} share preview`, 'info')}
-              className="clay-btn-secondary px-3 py-2 text-[11px] font-semibold cursor-pointer"
-            >
-              {ch}
-            </button>
+            <button key={ch} type="button" disabled title="Coming soon" className="clay-btn-secondary px-3 py-2 text-[11px] font-semibold cursor-not-allowed opacity-60">{ch} · coming soon</button>
           ))}
         </div>
-        <div className="flex justify-end">
-          <button type="button" onClick={resetAndClose} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer">
-            Close
-          </button>
-        </div>
+        <div className="flex justify-end"><button type="button" onClick={resetAndClose} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer">Close</button></div>
       </ModalFrame>
     );
   }
 
   if (modal.type === 'export-workflow') {
+    const exportJson = async () => {
+      setActionBusy(true); setErrorMsg(null);
+      try {
+        const workflows = await api.listWorkflows();
+        const workflow = workflows.find((item: any) => item.name === modal.workflowName);
+        if (!workflow) throw new Error('Workflow not found; export was not created.');
+        const exported = await api.exportWorkflow(workflow.id);
+        downloadFile(`${workflow.id}.json`, JSON.stringify(exported, null, 2), 'application/json');
+        onToast('Workflow JSON exported from the backend.', 'success'); resetAndClose();
+      } catch (error) { setErrorMsg(error instanceof Error ? error.message : String(error)); }
+      finally { setActionBusy(false); }
+    };
     return (
       <ModalFrame title="Export Workflow" subtitle={`Choose format for ${modal.workflowName}`} onClose={resetAndClose}>
-        <div className="grid grid-cols-3 gap-3 mb-6">
-          {(
-            [
-              { id: 'JSON', icon: <FileJson size={20} /> },
-              { id: 'PNG', icon: <ImageIcon size={20} /> },
-              { id: 'PDF', icon: <FileText size={20} /> },
-            ] as const
-          ).map((fmt) => {
-            const active = exportFormat === fmt.id;
-            return (
-              <button
-                key={fmt.id}
-                type="button"
-                onClick={() => setExportFormat(fmt.id)}
-                className={`p-4 rounded-2xl border flex flex-col items-center gap-2 font-bold text-xs cursor-pointer transition-all ${
-                  active
-                    ? 'clay-nav-active text-white border-transparent'
-                    : 'clay-card-sm text-[#24232B] dark:text-white'
-                }`}
-              >
-                {fmt.icon}
-                {fmt.id}
-              </button>
-            );
-          })}
+        <div className="grid grid-cols-3 gap-3 mb-4">
+          {([{ id: 'JSON', icon: <FileJson size={20} /> }, { id: 'PNG', icon: <ImageIcon size={20} /> }, { id: 'PDF', icon: <FileText size={20} /> }] as const).map((fmt) => (
+            <button key={fmt.id} type="button" disabled={fmt.id !== 'JSON'} onClick={() => setExportFormat(fmt.id)} className={`p-4 rounded-2xl border flex flex-col items-center gap-2 font-bold text-xs ${fmt.id === 'JSON' ? 'clay-nav-active text-white' : 'clay-card-sm text-[#24232B] dark:text-white'} disabled:opacity-50 disabled:cursor-not-allowed`}>{fmt.icon}{fmt.id}{fmt.id !== 'JSON' ? ' · soon' : ''}</button>
+          ))}
         </div>
+        <p className="text-xs text-[#92909D] mb-4">JSON export is available. PNG and PDF export are not implemented; no file will be reported as exported.</p>
+        {errorMsg ? <p className="text-xs text-[#C93B47] mb-3">{errorMsg}</p> : null}
         <div className="flex justify-end gap-2.5">
-          <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onToast(`Exported ${modal.workflowName}.${exportFormat.toLowerCase()} (demo)`, 'success');
-              resetAndClose();
-            }}
-            className="clay-btn-primary px-5 py-2.5 text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download size={15} /> Export
-          </button>
+          <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">Cancel</button>
+          <button type="button" disabled={actionBusy} onClick={exportJson} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"><Download size={15} /> {actionBusy ? 'Exporting…' : 'Export JSON'}</button>
         </div>
       </ModalFrame>
     );
   }
 
   if (modal.type === 'import-workflow') {
+    const importJson = () => {
+      try {
+        const parsed = JSON.parse(importText);
+        const definition = parsed.definition ?? parsed;
+        if (!definition || !Array.isArray(definition.nodes) || !Array.isArray(definition.edges)) throw new Error('The JSON must contain workflow nodes[] and edges[].');
+        props.onCreateWorkflow(parsed.name ?? 'Imported JSON Flow', parsed.description ?? 'Imported FlowPro JSON workflow.', definition);
+        resetAndClose();
+      } catch (error) { setErrorMsg(error instanceof Error ? error.message : 'Invalid workflow JSON.'); }
+    };
     return (
-      <ModalFrame title="Import Workflow" subtitle="Supports FlowPro JSON workflow exports" onClose={resetAndClose}>
-        <div className="clay-inset border-2 border-dashed border-[#CBB6FA] dark:border-[#4B3A80] p-8 rounded-2xl text-center mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-[#F0E9FF] dark:bg-[#2A2147] text-[#8950F5] flex items-center justify-center mx-auto mb-3">
-            <UploadCloud size={24} />
-          </div>
-          <p className="text-sm font-bold text-[#24232B] dark:text-white">Drag & drop your file here</p>
-          <p className="text-xs text-[#8950F5] font-semibold mt-1">or click to browse</p>
-          <p className="text-[11px] text-[#92909D] mt-2">Supports: JSON files</p>
-        </div>
+      <ModalFrame title="Import Workflow" subtitle="Import a FlowPro JSON workflow definition" onClose={resetAndClose}>
+        <label className="clay-inset border-2 border-dashed border-[#CBB6FA] dark:border-[#4B3A80] p-8 rounded-2xl text-center mb-4 block cursor-pointer">
+          <UploadCloud size={24} className="mx-auto mb-3 text-[#8950F5]" />
+          <span className="text-sm font-bold">Choose a JSON file</span>
+          <input type="file" accept=".json,application/json" className="hidden" onChange={async (event) => {
+            const file = event.target.files?.[0]; if (!file) return;
+            setImportText(await file.text()); setErrorMsg(null);
+          }} />
+          <span className="text-xs text-[#8950F5] font-semibold mt-1 block">{importText ? 'JSON loaded — review and import' : 'or click to browse'}</span>
+        </label>
+        {importText ? <textarea aria-label="Workflow JSON" rows={5} value={importText} onChange={(event) => setImportText(event.target.value)} className="clay-input w-full p-3 text-xs font-mono mb-4" /> : null}
+        {errorMsg ? <p className="text-xs text-[#C93B47] mb-3">{errorMsg}</p> : null}
         <div className="flex justify-end gap-2.5">
-          <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              props.onCreateWorkflow('Imported JSON Flow', 'Imported from sample FlowPro JSON schema.');
-              resetAndClose();
-            }}
-            className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer"
-          >
-            Import Sample File
-          </button>
+          <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">Cancel</button>
+          <button type="button" disabled={!importText} onClick={importJson} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-50">Import JSON</button>
         </div>
       </ModalFrame>
     );
@@ -392,7 +383,7 @@ export function ModalHost(props: ModalHostProps) {
 
   if (modal.type === 'run-workflow') {
     return (
-      <ModalFrame title="Run Workflow Preview" subtitle={`Simulate execution for "${modal.workflowName}"`} onClose={resetAndClose}>
+      <ModalFrame title="Run Workflow" subtitle={`Queue a real execution for "${modal.workflowName}"`} onClose={resetAndClose}>
         <p className="text-sm text-[#757282] dark:text-[#B7B3C7] mb-5">
           This run is queued on the FlowPro backend worker, executes each node for real, and records its log in the Execution Engine. Integrations without live credentials run in clearly-labelled Demo Mode.
         </p>
@@ -406,8 +397,8 @@ export function ModalHost(props: ModalHostProps) {
               if (props.onRunWorkflow) {
                 props.onRunWorkflow(modal.workflowName);
               } else {
-                onToast(`Executed "${modal.workflowName}" — 12 steps passed in 3.2s`, 'success');
-                props.onNavigate('executions');
+                onToast('Workflow execution is unavailable from this dialog. Open the workflow editor and use Run.', 'error');
+                return;
               }
               resetAndClose();
             }}
@@ -520,69 +511,36 @@ export function ModalHost(props: ModalHostProps) {
 
   if (modal.type === 'connect-integration') {
     const app = modal.integration;
+    const connect = async () => {
+      setErrorMsg(null);
+      if (app.authType === 'oauth') {
+        const providerKey = app.id === 'int-notion' ? 'notion' : app.id === 'int-slack' ? 'slack' : app.id.startsWith('int-') && ['int-gmail', 'int-sheets', 'int-drive', 'int-calendar'].includes(app.id) ? 'google' : app.id === 'int-github' ? 'github' : app.id === 'int-shopify' ? 'shopify' : app.id === 'int-microsoft' ? 'microsoft' : '';
+        if (!providerKey) { setErrorMsg('No OAuth provider is configured for this integration.'); return; }
+        setActionBusy(true);
+        try {
+          const result = await api.startOAuth({ providerKey, integrationId: app.id });
+          if (!result.authorizationUrl) throw new Error('OAuth authorization URL was not returned.');
+          window.location.assign(result.authorizationUrl);
+        } catch (error) { setErrorMsg(error instanceof Error ? error.message : String(error)); setActionBusy(false); }
+        return;
+      }
+      props.onToggleIntegration(app.id, true, textA || undefined);
+      resetAndClose();
+    };
     return (
       <ModalFrame onClose={resetAndClose} maxWidth="max-w-md">
         <div className="flex items-center gap-3.5 mb-5">
-          <div className="clay-icon-tile w-14 h-14 flex items-center justify-center" style={{ backgroundColor: app.bg }}>
-            <ServiceIcon iconKey={app.iconKey} size={28} />
-          </div>
-          <div>
-            <h2 className="text-xl font-extrabold text-[#24232B] dark:text-white">
-              Connect {app.name}
-            </h2>
-            <p className="text-xs text-[#757282] dark:text-[#B7B3C7]">
-              Sync your {app.name} account securely (demo preview)
-            </p>
-          </div>
+          <div className="clay-icon-tile w-14 h-14 flex items-center justify-center" style={{ backgroundColor: app.bg }}><ServiceIcon iconKey={app.iconKey} size={28} /></div>
+          <div><h2 className="text-xl font-extrabold text-[#24232B] dark:text-white">Connect {app.name}</h2><p className="text-xs text-[#757282] dark:text-[#B7B3C7]">{app.authType === 'oauth' ? 'External OAuth authorization' : 'Encrypted server-side credential'}</p></div>
         </div>
-
         <div className="flex items-center justify-between gap-4 clay-inset p-4 rounded-2xl mb-5">
-          <ul className="space-y-2.5">
-            {app.permissions.map((perm) => (
-              <li key={perm} className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#24232B] dark:text-white">
-                <CheckCircle2 size={16} className="text-[#39B980] shrink-0" />
-                {perm}
-              </li>
-            ))}
-          </ul>
-          <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#1C1A29] flex items-center justify-center shadow-md shrink-0 relative">
-            <ServiceIcon iconKey={app.iconKey} size={32} />
-            <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#39B980] text-white flex items-center justify-center shadow-sm">
-              <ShieldCheck size={13} />
-            </span>
-          </div>
+          <ul className="space-y-2.5">{app.permissions.map((perm) => <li key={perm} className="flex items-center gap-2 text-xs sm:text-sm font-semibold"><CheckCircle2 size={16} className="text-[#39B980] shrink-0" />{perm}</li>)}</ul>
+          <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#1C1A29] flex items-center justify-center shadow-md shrink-0 relative"><ServiceIcon iconKey={app.iconKey} size={32} /><span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#39B980] text-white flex items-center justify-center shadow-sm"><ShieldCheck size={13} /></span></div>
         </div>
-
-        {app.authType === 'apikey' ? (
-          <div className="mb-4">
-            <label htmlFor="api-key-val" className="block text-xs font-bold mb-1.5">
-              API Key / Token (Demo placeholder)
-            </label>
-            <input
-              id="api-key-val"
-              type="password"
-              value={textA}
-              onChange={(e) => setTextA(e.target.value)}
-              placeholder="fp-demo-••••••••••••••••"
-              className="clay-input w-full h-11 px-3.5 text-sm"
-            />
-          </div>
-        ) : null}
-
-        <button
-          type="button"
-          onClick={() => {
-            props.onToggleIntegration(app.id, true);
-            resetAndClose();
-          }}
-          className="clay-btn-primary w-full py-3 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <ShieldCheck size={17} />
-          {app.authType === 'oauth' ? `Connect with ${app.name}` : `Save ${app.name} Credentials`}
-        </button>
-        <p className="text-[11px] text-center text-[#92909D] mt-3">
-          UI demo preview only · No external account is connected
-        </p>
+        {app.authType !== 'oauth' ? <div className="mb-4"><label htmlFor="api-key-val" className="block text-xs font-bold mb-1.5">API Key / Token</label><input id="api-key-val" type="password" value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="Enter a real credential, or leave empty for a labelled Demo Mode connection" className="clay-input w-full h-11 px-3.5 text-sm" /></div> : null}
+        {errorMsg ? <p className="text-xs text-[#C93B47] mb-3">{errorMsg}</p> : null}
+        <button type="button" disabled={actionBusy} onClick={connect} className="clay-btn-primary w-full py-3 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"><ShieldCheck size={17} />{actionBusy ? 'Starting authorization…' : app.authType === 'oauth' ? `Authorize with ${app.name}` : `Connect ${app.name}`}</button>
+        <p className="text-[11px] text-center text-[#92909D] mt-3">OAuth tokens stay on the server. Demo Mode connections are labelled and are not verified live connections.</p>
       </ModalFrame>
     );
   }
@@ -615,79 +573,67 @@ export function ModalHost(props: ModalHostProps) {
   }
 
   if (modal.type === 'custom-api') {
+    const saveCustomApi = async (event: React.FormEvent) => {
+      event.preventDefault(); setActionBusy(true); setErrorMsg(null);
+      try {
+        const input: Record<string, unknown> = { name: textA.trim(), baseUrl: textB.trim(), endpoint: customApiEndpoint, method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(selectVal) ? selectVal : 'GET', authType: customApiAuth };
+        if (customApiAuth === 'apikey') input.apiKey = customApiSecret;
+        if (customApiAuth === 'bearer') input.bearerToken = customApiSecret;
+        if (customApiAuth === 'basic') input.basicAuth = customApiSecret;
+        await api.saveCustomApi(input);
+        onToast('Custom API configuration saved. Test it from Integration tools.', 'success'); resetAndClose();
+      } catch (error) { setErrorMsg(error instanceof Error ? error.message : String(error)); }
+      finally { setActionBusy(false); }
+    };
     return (
-      <ModalFrame title="Add Custom API Integration" subtitle="Configure a reusable HTTP or Webhook endpoint" onClose={resetAndClose}>
-        <div className="space-y-3.5">
-          <input placeholder="Integration name (e.g. Internal CRM)" className="clay-input w-full h-11 px-3.5 text-sm" />
+      <ModalFrame title="Add Custom API Integration" subtitle="Configure a reusable HTTP endpoint" onClose={resetAndClose}>
+        <form onSubmit={saveCustomApi} className="space-y-3.5">
+          <input aria-label="Integration name" required placeholder="Integration name (e.g. Internal CRM)" value={textA} onChange={(e) => setTextA(e.target.value)} className="clay-input w-full h-11 px-3.5 text-sm" />
+          <input aria-label="Base URL" required type="url" placeholder="https://api.example.com/v1" value={textB} onChange={(e) => setTextB(e.target.value)} className="clay-input w-full h-11 px-3.5 text-sm" />
           <div className="grid grid-cols-3 gap-2">
-            <select aria-label="HTTP Method" className="clay-input h-11 px-3 text-sm">
-              <option>GET</option>
-              <option>POST</option>
-              <option>PUT</option>
-            </select>
-            <input placeholder="https://api.example.com/v1" className="clay-input col-span-2 h-11 px-3.5 text-sm" />
+            <select aria-label="HTTP Method" value={selectVal} onChange={(e) => setSelectVal(e.target.value)} className="clay-input h-11 px-3 text-sm">{['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) => <option key={method}>{method}</option>)}</select>
+            <input aria-label="Endpoint" value={customApiEndpoint} onChange={(e) => setCustomApiEndpoint(e.target.value)} className="clay-input col-span-2 h-11 px-3 text-sm" />
           </div>
-          <textarea rows={3} placeholder='{"Authorization": "Bearer ..."}' className="clay-input w-full p-3 text-xs font-mono resize-none" />
+          <select aria-label="Authentication" value={customApiAuth} onChange={(e) => setCustomApiAuth(e.target.value)} className="clay-input w-full h-11 px-3 text-sm"><option value="none">No authentication</option><option value="apikey">API key</option><option value="bearer">Bearer token</option><option value="basic">Basic auth</option></select>
+          {customApiAuth !== 'none' ? <input aria-label="API credential" required type="password" placeholder={customApiAuth === 'basic' ? 'username:password' : 'Credential (stored encrypted on the server)'} value={customApiSecret} onChange={(e) => setCustomApiSecret(e.target.value)} className="clay-input w-full h-11 px-3.5 text-sm" /> : null}
+          {errorMsg ? <p className="text-xs font-semibold text-[#C93B47]">{errorMsg}</p> : null}
           <div className="flex justify-end gap-2.5 pt-2">
-            <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onToast('Custom API integration saved in demo workspace', 'success');
-                resetAndClose();
-              }}
-              className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer"
-            >
-              Save Integration
-            </button>
+            <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">Cancel</button>
+            <button type="submit" disabled={actionBusy} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60">{actionBusy ? 'Saving…' : 'Save Integration'}</button>
           </div>
-        </div>
+        </form>
       </ModalFrame>
     );
   }
 
   if (modal.type === 'create-apikey') {
+    const createKey = async (event: React.FormEvent) => {
+      event.preventDefault(); setActionBusy(true); setErrorMsg(null);
+      try {
+        if (!textA.trim()) throw new Error('Please provide a key label.');
+        const created = await props.onCreateApiKey(textA.trim(), textB.trim() || 'Workflows · Read');
+        if (!created.apiKey) throw new Error('The server did not return the one-time API key.');
+        setCreatedApiKey(created.apiKey); setTextA(''); setTextB('');
+      } catch (error) { setErrorMsg(error instanceof Error ? error.message : String(error)); }
+      finally { setActionBusy(false); }
+    };
+    const copyKey = () => {
+      if (!navigator.clipboard) { setErrorMsg('Clipboard access failed. Select and copy the key manually.'); return; }
+      void navigator.clipboard.writeText(createdApiKey).then(() => onToast('API key copied. Store it now; it will not be shown again.', 'success')).catch(() => setErrorMsg('Clipboard access failed. Select and copy the key manually.'));
+    };
     return (
-      <ModalFrame title="Create API Key" subtitle="Mock credential entry for UI preview" onClose={resetAndClose}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!textA.trim()) {
-              setErrorMsg('Please provide a key label.');
-              return;
-            }
-            props.onCreateApiKey(textA.trim(), textB.trim() || 'Workflows · Read');
-            resetAndClose();
-          }}
-          className="space-y-4"
-        >
-          <input
-            value={textA}
-            onChange={(e) => {
-              setTextA(e.target.value);
-              setErrorMsg(null);
-            }}
-            placeholder="Key label (e.g. Staging Webhook)"
-            className="clay-input w-full h-11 px-3.5 text-sm"
-          />
+      <ModalFrame title={createdApiKey ? 'API Key Created' : 'Create API Key'} subtitle={createdApiKey ? 'Copy this secret now — it will not be shown again' : 'Create a server-side API key'} onClose={resetAndClose}>
+        {createdApiKey ? <div className="space-y-4">
+          <div className="clay-inset p-3 rounded-2xl"><label htmlFor="one-time-api-key" className="block text-xs font-bold mb-2">One-time API key</label><div className="flex gap-2"><input id="one-time-api-key" readOnly autoFocus value={createdApiKey} className="clay-input flex-1 min-w-0 h-11 px-3 text-xs font-mono" /><button type="button" onClick={copyKey} className="clay-btn-secondary px-3 h-11 text-xs font-bold flex items-center gap-1.5 cursor-pointer"><Copy size={14} /> Copy</button></div></div>
+          <p className="text-xs text-[#757282] dark:text-[#B7B3C7]">Only a hash is stored by the server. Closing this dialog permanently hides the secret.</p>
+          {errorMsg ? <p className="text-xs text-[#C93B47]">{errorMsg}</p> : null}
+          <div className="flex justify-end"><button type="button" onClick={resetAndClose} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer">Done</button></div>
+        </div> : <form onSubmit={createKey} className="space-y-4">
+          <input aria-label="API key label" value={textA} onChange={(e) => { setTextA(e.target.value); setErrorMsg(null); }} placeholder="Key label (e.g. Staging Webhook)" className="clay-input w-full h-11 px-3.5 text-sm" />
+          <input aria-label="API key scope" value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="Scope (e.g. AI Models · Read/Write)" className="clay-input w-full h-11 px-3.5 text-sm" />
           {errorMsg ? <p className="text-xs font-semibold text-[#C93B47]">{errorMsg}</p> : null}
-          <input
-            value={textB}
-            onChange={(e) => setTextB(e.target.value)}
-            placeholder="Scope (e.g. AI Models · Read/Write)"
-            className="clay-input w-full h-11 px-3.5 text-sm"
-          />
-          <div className="flex justify-end gap-2.5">
-            <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
-              Cancel
-            </button>
-            <button type="submit" className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer">
-              Generate Key
-            </button>
-          </div>
-        </form>
+          <div className="flex justify-end gap-2.5"><button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">Cancel</button><button type="submit" disabled={actionBusy} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60">{actionBusy ? 'Creating…' : 'Generate Key'}</button></div>
+        </form>}
       </ModalFrame>
     );
   }
@@ -787,22 +733,27 @@ export function ModalHost(props: ModalHostProps) {
   }
 
   if (modal.type === 'download-logs') {
+    const downloadLogs = async (format: 'text' | 'json' | 'csv') => {
+      setActionBusy(true); setErrorMsg(null);
+      try {
+        const result = await api.getExecutionLogs(modal.executionId);
+        const logs = result.logs ?? [];
+        if (format === 'json') downloadFile(`${modal.executionId}.json`, JSON.stringify(result, null, 2), 'application/json');
+        if (format === 'text') downloadFile(`${modal.executionId}.log`, logs.map((log: any) => `${log.time ?? ''} ${log.node ?? ''} ${log.status ?? ''} ${log.message ?? ''}`).join('\n'), 'text/plain');
+        if (format === 'csv') {
+          const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+          downloadFile(`${modal.executionId}.csv`, ['time,node,status,message', ...logs.map((log: any) => [log.time, log.node, log.status, log.message].map(escape).join(','))].join('\n'), 'text/csv');
+        }
+        onToast(`Execution logs downloaded as ${format}.`, 'success'); resetAndClose();
+      } catch (error) { setErrorMsg(error instanceof Error ? error.message : String(error)); }
+      finally { setActionBusy(false); }
+    };
     return (
       <ModalFrame title="Download Execution Logs" subtitle={`Export logs for ${modal.executionId}`} onClose={resetAndClose} maxWidth="max-w-sm">
+        {errorMsg ? <p className="text-xs text-[#C93B47] mb-3">{errorMsg}</p> : null}
         <div className="flex flex-col gap-2.5">
-          {['Plain Text (.log)', 'Structured JSON (.json)', 'Spreadsheet (.csv)'].map((fmt) => (
-            <button
-              key={fmt}
-              type="button"
-              onClick={() => {
-                onToast(`Downloaded ${modal.executionId} as ${fmt}`, 'success');
-                resetAndClose();
-              }}
-              className="clay-btn-secondary w-full py-2.5 px-4 text-sm font-semibold flex items-center justify-between cursor-pointer"
-            >
-              <span>{fmt}</span>
-              <Download size={15} className="text-[#8950F5]" />
-            </button>
+          {([['Plain Text (.log)', 'text'], ['Structured JSON (.json)', 'json'], ['Spreadsheet (.csv)', 'csv']] as const).map(([label, format]) => (
+            <button key={label} type="button" disabled={actionBusy} onClick={() => downloadLogs(format)} className="clay-btn-secondary w-full py-2.5 px-4 text-sm font-semibold flex items-center justify-between cursor-pointer disabled:opacity-60"><span>{label}</span><Download size={15} className="text-[#8950F5]" /></button>
           ))}
         </div>
       </ModalFrame>
@@ -857,27 +808,25 @@ export function ModalHost(props: ModalHostProps) {
   }
 
   if (modal.type === 'save-template') {
+    const saveTemplate = async (event: React.FormEvent) => {
+      event.preventDefault(); setActionBusy(true); setErrorMsg(null);
+      try {
+        const workflow = templateWorkflows.find((item) => item.id === templateWorkflowId);
+        if (!workflow) throw new Error('Choose a workflow to save as a template.');
+        const created = await api.createTemplate({ name: textA.trim() || workflow.name, description: textB.trim(), category: 'productivity', definition: workflow.definition });
+        props.onTemplateCreated?.(created); onToast('Template saved to My Templates.', 'success'); resetAndClose();
+      } catch (error) { setErrorMsg(error instanceof Error ? error.message : String(error)); }
+      finally { setActionBusy(false); }
+    };
     return (
-      <ModalFrame title="Save as Template" subtitle="Share this workflow inside your template gallery" onClose={resetAndClose}>
-        <div className="space-y-3.5">
-          <input placeholder="Template name" className="clay-input w-full h-11 px-3.5 text-sm" />
-          <textarea rows={3} placeholder="Short description for teammates" className="clay-input w-full p-3 text-sm resize-none" />
-          <div className="flex justify-end gap-2.5">
-            <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onToast('Template saved to My Templates', 'success');
-                resetAndClose();
-              }}
-              className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer"
-            >
-              Save Template
-            </button>
-          </div>
-        </div>
+      <ModalFrame title="Save as Template" subtitle="Save a workflow definition in your template gallery" onClose={resetAndClose}>
+        <form onSubmit={saveTemplate} className="space-y-3.5">
+          <select aria-label="Workflow to save" required value={templateWorkflowId} onChange={(e) => setTemplateWorkflowId(e.target.value)} className="clay-input w-full h-11 px-3.5 text-sm"><option value="">Choose a workflow</option>{templateWorkflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}</select>
+          <input aria-label="Template name" placeholder="Template name" value={textA} onChange={(e) => setTextA(e.target.value)} className="clay-input w-full h-11 px-3.5 text-sm" />
+          <textarea aria-label="Template description" rows={3} placeholder="Short description for teammates" value={textB} onChange={(e) => setTextB(e.target.value)} className="clay-input w-full p-3 text-sm resize-none" />
+          {errorMsg ? <p className="text-xs text-[#C93B47]">{errorMsg}</p> : null}
+          <div className="flex justify-end gap-2.5"><button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">Cancel</button><button type="submit" disabled={actionBusy} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60">{actionBusy ? 'Saving…' : 'Save Template'}</button></div>
+        </form>
       </ModalFrame>
     );
   }
@@ -894,7 +843,7 @@ export function ModalHost(props: ModalHostProps) {
         <p className="text-sm text-[#757282] dark:text-[#B7B3C7] mb-5">
           {isUp
             ? 'Unlock higher execution limits, unlimited workflows, and priority AI agents.'
-            : 'Your workspace limits will update at the end of the simulated billing period.'}
+            : 'This is only a Demo Mode plan preview. No payment or subscription change will be processed.'}
         </p>
         <div className="flex justify-end gap-2.5">
           <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
@@ -982,22 +931,8 @@ export function ModalHost(props: ModalHostProps) {
           </div>
         ) : (
           <div className="space-y-4">
-            <textarea rows={4} placeholder="Tell us what you love or what we should improve..." className="clay-input w-full p-3.5 text-sm resize-none" />
-            <div className="flex justify-end gap-2.5">
-              <button type="button" onClick={resetAndClose} className="clay-btn-secondary px-4 py-2.5 text-sm font-semibold cursor-pointer">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onToast('Thanks for your feedback!', 'success');
-                  resetAndClose();
-                }}
-                className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer"
-              >
-                Submit Feedback
-              </button>
-            </div>
+            <p className="text-sm text-[#757282] dark:text-[#B7B3C7]">Feedback submission is not configured. No feedback was sent and no message was stored.</p>
+            <div className="flex justify-end"><button type="button" onClick={resetAndClose} className="clay-btn-primary px-5 py-2.5 text-sm font-semibold cursor-pointer">Close</button></div>
           </div>
         )}
       </ModalFrame>

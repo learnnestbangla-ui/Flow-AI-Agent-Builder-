@@ -184,7 +184,7 @@ export function BillingPage({ currentPlan, onOpenModal, onToast }: BillingPagePr
                 <span className="font-mono font-bold tabular-nums">{inv.amount}</span>
                 <button
                   type="button"
-                  onClick={() => onToast(`Downloaded demo invoice ${inv.id}.pdf`, 'info')}
+                  onClick={() => onToast('Invoices are unavailable because payment processing is disabled.', 'info')}
                   className="text-xs font-bold text-[#8950F5] hover:underline cursor-pointer"
                 >
                   PDF

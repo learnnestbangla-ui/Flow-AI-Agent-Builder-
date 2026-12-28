@@ -12,7 +12,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis } from 'recharts';
-import { USAGE_GROWTH_DATA } from '../data/mockData';
 import type { ExecutionItem, ModalType, PageRoute, WorkflowItem } from '../types/flowpro';
 import { computeWorkflowStats, formatCompactCount } from '../utils/flowHelpers';
 import { ClayToggle, ExecutionStatusBadge } from '../components/ui/ClayPrimitives';
@@ -38,6 +37,22 @@ export function DashboardPage({
   darkMode,
 }: DashboardPageProps) {
   const stats = computeWorkflowStats(workflows);
+  const hasSuccessRates = workflows.some((workflow) => typeof workflow.successRate === 'number');
+  const usageData = React.useMemo(() => {
+    const now = new Date(); const counts = new Map<string, number>();
+    for (const execution of executions) {
+      const date = new Date(execution.startedAtIso ?? execution.startedAt);
+      if (Number.isNaN(date.getTime())) continue;
+      const key = `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (5 - index), 1));
+      const key = `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
+      return { month: date.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }), executions: counts.get(key) ?? 0 };
+    });
+  }, [executions]);
+  const averageDuration = executions.length ? Math.round(executions.reduce((sum, execution) => sum + execution.durationSec, 0) / executions.length * 10) / 10 : null;
 
   const statCards = [
     {
@@ -58,16 +73,16 @@ export function DashboardPage({
     },
     {
       label: 'Success',
-      value: `${stats.avgSuccessRate}%`,
-      sub: 'Reliability',
+      value: hasSuccessRates ? `${stats.avgSuccessRate}%` : '—',
+      sub: hasSuccessRates ? 'Reliability' : 'No completed runs',
       icon: <CheckCircle2 size={22} className="text-[#269E6B]" />,
       bg: 'bg-[#E6F8F0] dark:bg-[#193A2C]',
       tint: 'from-[#EEFBF4] to-[#FFFFFF] dark:from-[#172B23] dark:to-[#1C1A29]',
     },
     {
-      label: 'Active',
-      value: '24h',
-      sub: 'Demo uptime',
+      label: 'Avg Duration',
+      value: averageDuration === null ? '—' : `${averageDuration}s`,
+      sub: 'Measured executions',
       icon: <Clock size={22} className="text-[#3578D6]" />,
       bg: 'bg-[#E8F2FE] dark:bg-[#1B2C45]',
       tint: 'from-[#F0F6FF] to-[#FFFFFF] dark:from-[#182334] dark:to-[#1C1A29]',
@@ -261,12 +276,12 @@ export function DashboardPage({
                 <p className="text-xs text-[#92909D]">Monthly workflow executions</p>
               </div>
               <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#E8F8F0] dark:bg-[#193A2C] text-[#1E8E5E] dark:text-[#63E6AB] tabular-nums">
-                +48%
+                {executions.length} recorded
               </span>
             </div>
             <div className="h-[168px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={USAGE_GROWTH_DATA} margin={{ top: 8, right: 6, left: 6, bottom: 0 }}>
+                <AreaChart data={usageData} margin={{ top: 8, right: 6, left: 6, bottom: 0 }}>
                   <defs>
                     <linearGradient id="fpPurpleFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#8950F5" stopOpacity={0.34} />
