@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS execution_logs (id TEXT PRIMARY KEY, execution_id TEX
 CREATE TABLE IF NOT EXISTS execution_events (id TEXT PRIMARY KEY, execution_id TEXT REFERENCES executions(id) ON DELETE CASCADE, event_type TEXT, payload JSONB, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS execution_errors (id TEXT PRIMARY KEY, execution_id TEXT REFERENCES executions(id) ON DELETE CASCADE, message TEXT, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS execution_queue (id TEXT PRIMARY KEY, workspace_id TEXT, execution_id TEXT, type TEXT, status TEXT DEFAULT 'pending', attempts INT DEFAULT 0, run_after TIMESTAMPTZ, payload JSONB, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
+ALTER TABLE execution_queue ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+UPDATE execution_queue SET status='pending', payload=jsonb_set(COALESCE(payload, '{}'::jsonb), '{status}', '"pending"'::jsonb), updated_at=now() WHERE status='running' AND locked_until IS NULL;
 CREATE TABLE IF NOT EXISTS execution_metrics (id TEXT PRIMARY KEY, execution_id TEXT, duration_ms INT, steps_completed INT, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, workspace_id TEXT, workflow_id TEXT REFERENCES workflows(id) ON DELETE CASCADE, cron TEXT, timezone TEXT DEFAULT 'Asia/Dhaka', active BOOLEAN DEFAULT true, next_run_at TIMESTAMPTZ, payload JSONB, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
 

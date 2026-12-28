@@ -19,6 +19,10 @@ test('wait node pauses execution as waiting', async () => {
   const r = await runWorkflow({ nodes: [manual('t'), { id: 'w', type: 'n-wait', data: { label: 'Wait' }, config: { duration: '5 seconds' } }], edges: [{ id: 'e', source: 't', target: 'w' }] } as any, { input: {} });
   assert.equal(r.status, 'waiting');
 });
+test('execution cancellation can be checked asynchronously between nodes', async () => {
+  const r = await runWorkflow({ nodes: [manual('t')], edges: [] }, { input: {}, isCancelled: async () => true });
+  assert.equal(r.status, 'cancelled');
+});
 test('loop limits iterations', async () => {
   const r = await runWorkflow({ nodes: [manual('t'), { id: 'l', type: 'n-loop', data: { label: 'Loop' }, config: { maxIterations: 2 } }], edges: [{ id: 'e', source: 't', target: 'l' }] } as any, { input: { items: [1, 2, 3, 4, 5] } });
   assert.equal(r.nodeOutputs['l'].count, 2);

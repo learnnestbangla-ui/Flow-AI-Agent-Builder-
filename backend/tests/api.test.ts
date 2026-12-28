@@ -72,6 +72,18 @@ test('credentials encrypted, api keys hashed, webhook dedupe + idempotent execut
   const r2 = await app.inject({ method: 'POST', url: `/hooks/${token}`, headers: h, payload: { hello: 'world' } });
   assert.equal(r1.statusCode, 202); assert.equal(r2.json().deduplicated, true);
 });
+test('job claiming is exclusive and expired worker leases can be recovered', async () => {
+  const now = new Date();
+  for (const id of ['claim-a', 'claim-b']) {
+    await store.upsert('jobs', { id, type: 'test', status: 'pending', attempts: 0, createdAt: now.toISOString() });
+  }
+  const claims = await Promise.all([store.claimNextJob(now, 1000), store.claimNextJob(now, 1000)]);
+  assert.equal(new Set(claims.map((job) => job?.id)).size, 2);
+  const recovered = await store.claimNextJob(new Date(now.getTime() + 1001), 1000);
+  assert.ok(recovered);
+  assert.equal(recovered.status, 'running');
+  assert.equal(recovered.attempts, 2);
+});
 test('templates import creates workflow; pagination works', async () => {
   const imp = await app.inject({ method: 'POST', url: '/api/v1/templates/tpl-email-sheets/import', payload: {} });
   assert.equal(imp.statusCode, 201); assert.ok(imp.json().id.startsWith('wf-'));
