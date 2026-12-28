@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -24,6 +24,8 @@ import {
 } from '../components/ui/ClayPrimitives';
 import { ClayRobotIllustration, FlowProLogo } from '../components/ui/ServiceIcon';
 
+const SETTINGS_STORAGE_KEY = 'flowpro.settings.v1';
+
 export function SettingsPage({
   darkMode,
   onToggleDark,
@@ -42,6 +44,27 @@ export function SettingsPage({
   const [defaultView, setDefaultView] = useState('Grid');
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [failedAlerts, setFailedAlerts] = useState(true);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (!saved) return;
+      const parsed = JSON.parse(saved);
+      if (typeof parsed.autoSave === 'boolean') setAutoSave(parsed.autoSave);
+      if (typeof parsed.lang === 'string') setLang(parsed.lang);
+      if (typeof parsed.tz === 'string') setTz(parsed.tz);
+      if (typeof parsed.defaultView === 'string') setDefaultView(parsed.defaultView);
+      if (typeof parsed.emailAlerts === 'boolean') setEmailAlerts(parsed.emailAlerts);
+      if (typeof parsed.failedAlerts === 'boolean') setFailedAlerts(parsed.failedAlerts);
+    } catch { /* Keep defaults when browser-local settings cannot be read. */ }
+  }, []);
+
+  const handleSave = () => {
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ autoSave, lang, tz, defaultView, emailAlerts, failedAlerts }));
+      onToast('Preferences saved in this browser.', 'success');
+    } catch { onToast('Browser storage is unavailable; preferences were not saved.', 'error'); }
+  };
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -178,12 +201,13 @@ export function SettingsPage({
           </div>
         ) : null}
 
+        <p className="text-xs text-[#92909D]">Preferences are stored in this browser only. Email delivery is not configured.</p>
         <button
           type="button"
-          onClick={() => onToast('Settings saved successfully', 'success')}
+          onClick={handleSave}
           className="clay-btn-primary w-full py-3.5 text-sm font-bold cursor-pointer"
         >
-          Save Changes
+          Save Browser Preferences
         </button>
       </div>
     </div>
@@ -301,7 +325,7 @@ export function ProfileAndInfoPage({
           <ClayAvatar name="Islam" size={76} />
           <div>
             <h1 className="text-2xl font-extrabold">Islam</h1>
-            <p className="text-sm text-[#757282]">Demo Workspace Owner · islam@flowpro.demo</p>
+            <p className="text-sm text-[#757282]">Demo profile only · not an authenticated user</p>
             <p className="text-xs text-[#8950F5] font-semibold mt-1">UI Preview Profile (No account system)</p>
           </div>
         </div>

@@ -29,7 +29,6 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { NODE_LIBRARY } from '../data/mockData';
 import * as api from '../services/api';
 import type { ModalType, NodeLibraryItem, WorkflowItem } from '../types/flowpro';
 import { ServiceIcon } from '../components/ui/ServiceIcon';
@@ -154,8 +153,9 @@ export function WorkflowEditorPage({
   onToast,
 }: WorkflowEditorPageProps) {
   const [title, setTitle] = useState(workflow?.name ?? 'My Workflow');
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(DEFAULT_NODES);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(DEFAULT_EDGES);
+  const [nodeLibrary, setNodeLibrary] = useState<NodeLibraryItem[]>([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
@@ -164,13 +164,14 @@ export function WorkflowEditorPage({
   const [redoStack, setRedoStack] = useState<{ nodes: Node<FlowNodeData>[]; edges: Edge[] }[]>([]);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
+  useEffect(() => { void api.listNodes().then(setNodeLibrary).catch((error: Error) => onToast(`Node registry unavailable: ${error.message}`, 'error')); }, []);
 
   const inferNodeType = (n: (typeof nodes)[number]): string => {
     if (n.data.nodeType && n.data.nodeType !== 'clayNode') return n.data.nodeType;
     if (n.type && n.type !== 'clayNode') return n.type;
-    const byLabel = NODE_LIBRARY.find((i) => i.name.toLowerCase() === n.data.label.toLowerCase());
+    const byLabel = nodeLibrary.find((i) => i.name.toLowerCase() === n.data.label.toLowerCase());
     if (byLabel) return byLabel.id;
-    const byIcon = NODE_LIBRARY.find((i) => i.iconKey === n.data.iconKey);
+    const byIcon = nodeLibrary.find((i) => i.iconKey === n.data.iconKey);
     return byIcon?.id ?? 'n-custom';
   };
 
@@ -188,15 +189,11 @@ export function WorkflowEditorPage({
   const handleSave = async (showModal = true): Promise<boolean> => {
     if (!workflow) return false;
     const definition = buildDefinition();
-    const persist = () => api.patchWorkflow(workflow.id, { name: title, definition });
     try {
-      await persist();
-    } catch {
-      try { await api.createWorkflow(title, workflow.description ?? ''); } catch { /* offline */ }
-      try { await persist(); } catch {
-        onToast('Backend unreachable — changes kept locally only', 'error');
-        return false;
-      }
+      await api.patchWorkflow(workflow.id, { name: title, definition });
+    } catch (error) {
+      onToast(`Workflow was not saved: ${error instanceof Error ? error.message : String(error)}`, 'error');
+      return false;
     }
     if (showModal) onOpenModal({ type: 'success', title: 'Success!', message: 'Workflow saved to the FlowPro backend.' });
     else onToast('Workflow saved', 'success');
@@ -205,6 +202,7 @@ export function WorkflowEditorPage({
 
   useEffect(() => {
     setTitle(workflow?.name ?? 'My Workflow');
+    setNodes([]); setEdges([]); setSelectedNodeId(null);
     if (!workflow) return;
     api.getWorkflow(workflow.id).then((w) => {
       const def = w?.definition;
@@ -212,7 +210,10 @@ export function WorkflowEditorPage({
         setNodes(def.nodes.map((n: any) => ({ id: n.id, type: 'clayNode', position: n.position ?? { x: 40, y: 40 }, data: { ...(n.data ?? {}), nodeType: n.type, config: n.config ?? {} } })));
         setEdges((def.edges ?? []).map((e: any) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle, label: e.label, animated: true, style: { stroke: '#8950F5', strokeWidth: 2.6 } })));
       }
-    }).catch(() => { /* keep sample canvas offline */ });
+    }).catch((error: Error) => {
+      setNodes([]); setEdges([]);
+      onToast(`Workflow definition could not be loaded: ${error.message}`, 'error');
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workflow?.id]);
 
@@ -303,14 +304,14 @@ export function WorkflowEditorPage({
     pushSnapshot();
     setNodes(DEFAULT_NODES);
     setEdges(DEFAULT_EDGES);
-    onToast('Loaded sample Email → AI Agent flow', 'success');
+    onToast('Loaded the sample Email → AI Agent flow locally; it is not saved until you save the workflow.', 'info');
   };
 
   const groupedPalette: { label: string; items: NodeLibraryItem[] }[] = [
-    { label: 'Triggers', items: NODE_LIBRARY.filter((n) => n.category === 'triggers').slice(0, 3) },
-    { label: 'Actions', items: NODE_LIBRARY.filter((n) => n.category === 'actions').slice(0, 3) },
-    { label: 'AI & Tools', items: NODE_LIBRARY.filter((n) => n.category === 'ai').slice(0, 3) },
-    { label: 'Logic', items: NODE_LIBRARY.filter((n) => n.category === 'logic').slice(0, 2) },
+    { label: 'Triggers', items: nodeLibrary.filter((n) => n.category === 'triggers').slice(0, 3) },
+    { label: 'Actions', items: nodeLibrary.filter((n) => n.category === 'actions').slice(0, 3) },
+    { label: 'AI & Tools', items: nodeLibrary.filter((n) => n.category === 'ai').slice(0, 3) },
+    { label: 'Logic', items: nodeLibrary.filter((n) => n.category === 'logic').slice(0, 2) },
   ];
 
   return (

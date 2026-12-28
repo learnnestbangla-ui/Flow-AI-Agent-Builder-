@@ -18,6 +18,7 @@ import {
 type Tool = 'pen' | 'eraser' | 'rect' | 'circle' | 'line' | 'text';
 
 const COLORS = ['#8950F5', '#7040E8', '#39B980', '#438CEB', '#F2C94C', '#EC5A65', '#24232B'];
+const DRAWING_STORAGE_KEY = 'flowpro.drawing.v1';
 
 export function DrawingWorkspacePage({
   onToast,
@@ -79,6 +80,13 @@ export function DrawingWorkspacePage({
     ctx.font = 'bold 14px Plus Jakarta Sans, sans-serif';
     ctx.fillText('Trigger Concept', 150, 163);
     ctx.fillText('AI Output Node', 414, 163);
+    try {
+      const saved = window.localStorage.getItem(DRAWING_STORAGE_KEY);
+      if (!saved) return;
+      const image = new Image();
+      image.onload = () => ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      image.src = saved;
+    } catch { /* Keep the starter canvas when browser-local data is unavailable. */ }
   }, []);
 
   const getPos = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -170,6 +178,15 @@ export function DrawingWorkspacePage({
     onToast('Exported flowpro-sketch.png', 'success');
   };
 
+  const handleSave = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      window.localStorage.setItem(DRAWING_STORAGE_KEY, canvas.toDataURL('image/png'));
+      onToast('Sketch saved in this browser.', 'success');
+    } catch { onToast('Browser storage is unavailable; sketch was not saved.', 'error'); }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -185,7 +202,7 @@ export function DrawingWorkspacePage({
           <button type="button" onClick={handleClear} className="clay-btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
             <Trash2 size={14} /> Clear
           </button>
-          <button type="button" onClick={() => onToast('Sketch saved to workspace', 'success')} className="clay-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={handleSave} className="clay-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
             <Save size={14} /> Save
           </button>
           <button type="button" onClick={handleExport} className="clay-btn-primary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
