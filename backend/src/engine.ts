@@ -1,6 +1,6 @@
 import { NODE_BY_TYPE, TRIGGER_TYPES } from './nodes.js';
 import { runAi } from './ai.js';
-import { assertSafeOutboundUrl, interpolate, evalCondition } from './security.js';
+import { assertSafeOutboundUrl, safeHttpRequest, interpolate, evalCondition } from './security.js';
 import { config } from './config.js';
 
 export interface FlowNode { id: string; type: string; position?: { x: number; y: number }; data?: Record<string, any>; config?: Record<string, any>; }
@@ -41,7 +41,7 @@ export function validateWorkflow(def: WorkflowDefinition): string[] {
 
 export interface ExecLog { time: string; node: string; nodeId: string; type: string; message: string; status: 'success' | 'running' | 'waiting' | 'failed'; durationMs: number; input?: unknown; output?: unknown; }
 export interface EngineResult { status: 'success' | 'failed' | 'waiting' | 'cancelled'; logs: ExecLog[]; outputData: Record<string, any>; stepsCompleted: number; totalSteps: number; errorMessage?: string; waitingOn?: string; nodeOutputs: Record<string, any>; }
-export interface EngineContext { input: Record<string, any>; isCancelled?: () => boolean; onLog?: (l: ExecLog) => void; credentials?: Record<string, string>; demoMode?: boolean; }
+export interface EngineContext { input: Record<string, any>; isCancelled?: () => boolean | Promise<boolean>; onLog?: (l: ExecLog) => void; credentials?: Record<string, string>; demoMode?: boolean; }
 
 const nowTime = () => new Date().toTimeString().slice(0, 8);
 async function httpNode(node: FlowNode, input: any, ctx: EngineContext): Promise<any> {
@@ -50,19 +50,15 @@ async function httpNode(node: FlowNode, input: any, ctx: EngineContext): Promise
   if (!urlRaw) throw new Error('HTTP node: endpoint URL is required.');
   const url = await assertSafeOutboundUrl(urlRaw);
   const method = String(cfg.method ?? 'GET').toUpperCase();
-  const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), Math.min(Number(cfg.timeoutMs ?? 15000), 60000));
-  try {
-    let body: string | undefined;
-    if (!['GET', 'HEAD'].includes(method)) body = cfg.body ? interpolate(JSON.stringify(cfg.body), (input ?? {}) as Record<string, unknown>) : JSON.stringify(input ?? {});
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (Array.isArray(cfg.headers)) for (const h of cfg.headers) if (h?.key) headers[h.key] = interpolate(String(h.value ?? ''), (input ?? {}) as Record<string, unknown>);
-    const res = await fetch(url, { method, headers, body, signal: ctrl.signal, redirect: 'error' });
-    const text = await res.text();
-    let data: unknown; try { data = JSON.parse(text); } catch { data = text; }
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${url.hostname}`);
-    return { status: res.status, data, headers: Object.fromEntries(res.headers.entries()) };
-  } finally { clearTimeout(timeout); }
+  let body: string | undefined;
+  if (!['GET', 'HEAD'].includes(method)) body = cfg.body ? interpolate(JSON.stringify(cfg.body), (input ?? {}) as Record<string, unknown>) : JSON.stringify(input ?? {});
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (Array.isArray(cfg.headers)) for (const h of cfg.headers) if (h?.key) headers[h.key] = interpolate(String(h.value ?? ''), (input ?? {}) as Record<string, unknown>);
+  const res = await safeHttpRequest(url, { method, headers, body, timeoutMs: Math.min(Number(cfg.timeoutMs ?? 15000), 60000) });
+  const text = res.text;
+  let data: unknown; try { data = JSON.parse(text); } catch { data = text; }
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url.hostname}`);
+  return { status: res.status, data, headers: res.headers };
 }
 
 async function integrationAction(node: FlowNode, input: any, ctx: EngineContext): Promise<any> {
@@ -168,7 +164,7 @@ export async function runWorkflow(def: WorkflowDefinition, ctx: EngineContext): 
   const pushLog = (l: ExecLog) => { logs.push(l); ctx.onLog?.(l); };
 
   while (queue.length) {
-    if (ctx.isCancelled?.()) { return finish('cancelled', 'Execution cancelled by user.'); }
+    if (await ctx.isCancelled?.()) { return finish('cancelled', 'Execution cancelled by user.'); }
     if (Date.now() - started > config.maxExecutionMs) { return finish('failed', `Execution exceeded maximum duration (${config.maxExecutionMs}ms).`); }
     const id = queue.shift()!;
     const node = byId.get(id)!;

@@ -87,3 +87,27 @@ Vector/Embeddings nodes are demo-grade without a pgvector connection.
 1. Create Supabase project → set `DATABASE_URL` → migrate → verify. 2. Add provider/integration keys → live-test.
 3. Wire Analytics/Admin pages to `/analytics`+`/admin` numbers. 4. R2 storage adapter for knowledge files.
 5. Auth phase (architecture prepared: workspace_memberships, access_policies tables exist).
+
+## 13. Incremental audit follow-up
+Latest `main` was inspected and matched the checked-out revision. The source/report audit confirms
+the earlier implementation is substantial but does **not** satisfy the full master prompt. In
+particular, MCP, OAuth, the broader connector catalog, pgvector knowledge processing, complete
+timezone-aware scheduling, production authentication, and several UI-to-backend flows remain
+unimplemented or demo-only; no external service or live PostgreSQL database was available to verify.
+
+This follow-up hardens four existing foundations:
+- **Implemented and locally tested:** production startup requires PostgreSQL, a valid encryption
+  key, and an HTTPS CORS allowlist; PostgreSQL failure no longer falls back to files in production.
+- **Implemented and locally tested:** production admin endpoints require `ADMIN_API_TOKEN`;
+  private HTTP destinations remain disabled in production.
+- **Implemented and locally tested:** outbound custom HTTP and HTTP agent tools pin validated DNS
+  answers, reject private/reserved ranges, revalidate redirects, remove cross-origin credentials,
+  cap response bytes, and time out bounded requests.
+- **Implemented and locally tested:** PostgreSQL queue claims use `FOR UPDATE SKIP LOCKED` and
+  expiring worker leases; FileStore claims are exclusive within the process and recover expired
+  leases. Graceful queue shutdown waits for active jobs.
+- **Not live-verified:** PostgreSQL migration/query behavior, multi-process locking under a live
+  database, public DNS/redirect behavior, and production reverse-proxy CORS/admin deployment.
+- **Known dependency risk:** `npm audit --omit=dev --prefix backend` reports a high-severity Zod
+  advisory; the available fix is a breaking major upgrade, so dependency versions were not changed
+  as part of this focused hardening pass.

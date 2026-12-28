@@ -1,8 +1,9 @@
 import { createStore } from './store.js';
 import { seedDb } from './seed.js';
 import { buildApp } from './app.js';
-import { config } from './config.js';
+import { config, validateRuntimeConfig } from './config.js';
 
+validateRuntimeConfig();
 const store = await createStore(() => seedDb() as any);
 const { app } = await buildApp(store);
 await app.listen({ port: config.port, host: config.host });

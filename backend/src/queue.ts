@@ -10,27 +10,50 @@ export interface QueueAdapter { enqueue(job: any): Promise<any>; start(): void; 
 export class DbQueue implements QueueAdapter {
   private timer: NodeJS.Timeout | null = null;
   private active = 0;
+  private stopping = false;
   onExecutionUpdate?: (execution: any) => void;
   constructor(private store: Store) {}
   async enqueue(job: any) { job.status = job.status ?? 'pending'; job.attempts = job.attempts ?? 0; job.createdAt = job.createdAt ?? new Date().toISOString(); await this.store.upsert('jobs', job); return job; }
-  start() { if (this.timer) return; this.timer = setInterval(() => { void this.pump(); }, 600); this.timer.unref?.(); }
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  start() { if (this.timer) return; this.stopping = false; this.timer = setInterval(() => { void this.pump(); }, 600); this.timer.unref?.(); }
+  async stop() {
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    while (this.active > 0) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   async pump() {
-    if (this.active >= config.workerConcurrency) return;
-    const jobs = await this.store.list<any>('jobs');
-    const next = jobs.filter(j => j.status === 'pending' && (!j.runAfter || Date.parse(j.runAfter) <= Date.now())).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
-    if (!next) return;
+    if (this.stopping || this.active >= config.workerConcurrency) return;
     this.active++;
-    next.status = 'running'; next.attempts = (next.attempts ?? 0) + 1; await this.store.upsert('jobs', next);
+    let next: any = null;
     try {
+      next = await this.store.claimNextJob(new Date(), Math.max(config.maxExecutionMs + 30_000, 60_000));
+      if (!next) return;
+      if (this.stopping) {
+        next.status = 'pending';
+        next.lockedUntil = null;
+        await this.store.upsert('jobs', next);
+        return;
+      }
       if (next.type === 'execute-workflow') await this.runExecutionJob(next);
       next.status = 'completed';
+      next.lockedUntil = null;
+      next.finishedAt = new Date().toISOString();
+      await this.store.upsert('jobs', next);
     } catch (e) {
-      const max = next.maxAttempts ?? 3;
-      if (next.attempts < max) { next.status = 'pending'; next.runAfter = new Date(Date.now() + Math.min(1000 * 2 ** next.attempts, 15000)).toISOString(); }
-      else next.status = 'failed';
-      next.error = (e as Error).message;
-    } finally { next.finishedAt = new Date().toISOString(); await this.store.upsert('jobs', next); this.active--; }
+      if (next) {
+        const max = next.maxAttempts ?? 3;
+        if (next.attempts < max) {
+          next.status = 'pending';
+          next.runAfter = new Date(Date.now() + Math.min(1000 * 2 ** next.attempts, 15_000)).toISOString();
+        } else next.status = 'failed';
+        next.lockedUntil = null;
+        next.error = (e as Error).message;
+        next.finishedAt = new Date().toISOString();
+        await this.store.upsert('jobs', next);
+      } else {
+        console.error('[queue] failed to claim a job', e);
+      }
+    } finally { this.active--; }
   }
   private async runExecutionJob(job: any) {
     const ex = await this.store.get<any>('executions', job.executionId);
@@ -38,8 +61,11 @@ export class DbQueue implements QueueAdapter {
     const wf = await this.store.get<any>('workflows', ex.workflowId);
     if (!wf) throw new Error(`Workflow ${ex.workflowId} not found`);
     ex.status = 'running'; await this.store.upsert('executions', ex); this.onExecutionUpdate?.(ex);
-    const result = await runWorkflow(wf.definition, { input: ex.inputData ?? {}, isCancelled: () => ex._cancelRequested === true || (this as any)._cancelled?.has?.(ex.id) });
-    Object.assign(ex, { status: result.status === 'cancelled' ? 'failed' : result.status, logs: result.logs, outputData: result.outputData, nodeOutputs: result.nodeOutputs, stepsCompleted: result.stepsCompleted, totalSteps: result.totalSteps, errorsCount: result.status === 'failed' ? 1 : 0, errorMessage: result.errorMessage, durationSec: Math.round(((Date.now() - Date.parse(ex.startedAtIso ?? Date.now().toString())) / 1000) * 10) / 10 || result.logs.reduce((a, l) => a + l.durationMs, 0) / 1000 });
+    const result = await runWorkflow(wf.definition, {
+      input: ex.inputData ?? {},
+      isCancelled: async () => (await this.store.get<any>('executions', ex.id))?._cancelRequested === true,
+    });
+    Object.assign(ex, { status: result.status, logs: result.logs, outputData: result.outputData, nodeOutputs: result.nodeOutputs, stepsCompleted: result.stepsCompleted, totalSteps: result.totalSteps, errorsCount: result.status === 'failed' ? 1 : 0, errorMessage: result.errorMessage, durationSec: Math.round(((Date.now() - Date.parse(ex.startedAtIso ?? Date.now().toString())) / 1000) * 10) / 10 || result.logs.reduce((a, l) => a + l.durationMs, 0) / 1000 });
     await this.store.upsert('executions', ex); this.onExecutionUpdate?.(ex);
     // increment workflow counters
     wf.executions = (wf.executions ?? 0) + 1; wf.lastRun = 'Just now'; wf.updatedAt = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });

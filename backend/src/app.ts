@@ -8,8 +8,8 @@ import { NODE_DEFINITIONS, NODE_CATEGORIES, NODE_BY_TYPE } from './nodes.js';
 import { validateWorkflow, runWorkflow, type WorkflowDefinition } from './engine.js';
 import { runAi, AI_PROVIDERS } from './ai.js';
 import { DbQueue, nextCronRun, presetToCron } from './queue.js';
-import { encryptSecret, decryptSecret, hashApiKey, maskSecret, signHmac, timingSafeEqualStr, assertSafeOutboundUrl } from './security.js';
-import { config } from './config.js';
+import { encryptSecret, decryptSecret, hashApiKey, maskSecret, signHmac, timingSafeEqualStr, safeHttpRequest } from './security.js';
+import { config, isProd } from './config.js';
 
 const uid = (p: string) => `${p}-${crypto.randomUUID().slice(0, 8)}`;
 const iso = () => new Date().toISOString();
@@ -34,13 +34,26 @@ function paginate<T>(arr: T[], q: any) {
 
 export async function buildApp(store: Store) {
   const app = await Fastify({ logger: false, bodyLimit: 1_048_576 });
-  await app.register(cors, { origin: true, credentials: false });
+  await app.register(cors, { origin: isProd ? config.corsAllowlist : true, credentials: false });
   const sseClients = new Set<any>();
   const broadcast = (event: string, data: any) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of sseClients) { try { res.write(line); } catch { sseClients.delete(res); } } };
   const queue = new DbQueue(store);
   queue.onExecutionUpdate = (ex) => broadcast('execution', { id: ex.id, status: ex.status, workflowId: ex.workflowId });
   const audit = async (action: string, meta: any = {}) => { try { await store.upsert('auditLogs', { id: uid('audit'), workspaceId: DEMO_WORKSPACE_ID, action, meta, at: iso() }); } catch {} };
   const ok = (reply: any, data: any, code = 200) => reply.code(code).send(data);
+  const requireAdmin = (req: any, reply: any) => {
+    if (!isProd) return true;
+    if (!config.adminApiToken) {
+      reply.code(503).send({ error: { code: 'ADMIN_AUTH_NOT_CONFIGURED', message: 'Administrative access is unavailable until ADMIN_API_TOKEN is configured.' } });
+      return false;
+    }
+    const supplied = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    if (!timingSafeEqualStr(supplied, config.adminApiToken)) {
+      reply.code(401).send({ error: { code: 'UNAUTHORIZED', message: 'Administrative authorization is required.' } });
+      return false;
+    }
+    return true;
+  };
 
   // ---- global hooks: rate limit (simple token bucket), error format
   const buckets = new Map<string, { n: number; reset: number }>();
@@ -84,7 +97,10 @@ export async function buildApp(store: Store) {
   app.patch('/api/v1/settings', async (req: any) => { const ws = await store.get<any>('workspaces', DEMO_WORKSPACE_ID); ws.settings = { ...ws.settings, ...(req.body ?? {}) }; await store.upsert('workspaces', ws); await audit('settings.update', req.body); return ws.settings; });
   app.post('/api/v1/demo/reset', async (req: any, reply) => {
     if (!config.demoMode) return reply.code(403).send({ error: { code: 'DEMO_DISABLED', message: 'Demo reset is disabled when DEMO_MODE=false.' } });
-    if (process.env.DEMO_RESET_TOKEN && req.headers['x-demo-reset-token'] !== process.env.DEMO_RESET_TOKEN) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Invalid demo reset token.' } });
+    if ((isProd && !process.env.DEMO_RESET_TOKEN) ||
+      (process.env.DEMO_RESET_TOKEN && req.headers['x-demo-reset-token'] !== process.env.DEMO_RESET_TOKEN)) {
+      return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Demo reset is not authorized.' } });
+    }
     await store.reset(() => seedDb()); broadcast('system', { type: 'demo-reset' }); return { ok: true, message: 'Demo Workspace reset to seed data.' };
   });
 
@@ -98,8 +114,8 @@ export async function buildApp(store: Store) {
     const byStatus: Record<string, number> = {}; exs.forEach(e => { byStatus[e.status] = (byStatus[e.status] ?? 0) + 1; });
     return { workflows: wfs.length, executionsByStatus: byStatus, totalExecutions: wfs.reduce((a, w) => a + (w.executions ?? 0), 0), perWorkflow: wfs.map(w => ({ id: w.id, name: w.name, executions: w.executions, successRate: w.successRate })), growth: [{ month: 'Jul', executions: 4200 }, { month: 'Aug', executions: 5100 }, { month: 'Sep', executions: 4950 }, { month: 'Oct', executions: 6800 }, { month: 'Nov', executions: 7600 }, { month: 'Dec', executions: 8540 }] };
   });
-  app.get('/api/v1/admin', async () => ({ metrics: { store: store.kind, demoMode: config.demoMode, uptimeSec: Math.round(process.uptime()) }, health: { status: 'ok', db: store.kind }, counts: { workflows: (await store.list('workflows')).length, executions: (await store.list('executions')).length, agents: (await store.list('agents')).length } }));
-  app.get('/api/v1/admin/audit-logs', async (req: any) => paginate(await store.list('auditLogs'), req.query));
+  app.get('/api/v1/admin', async (req, reply) => requireAdmin(req, reply) ? ({ metrics: { store: store.kind, demoMode: config.demoMode, uptimeSec: Math.round(process.uptime()) }, health: { status: 'ok', db: store.kind }, counts: { workflows: (await store.list('workflows')).length, executions: (await store.list('executions')).length, agents: (await store.list('agents')).length } }) : reply);
+  app.get('/api/v1/admin/audit-logs', async (req: any, reply) => requireAdmin(req, reply) ? paginate(await store.list('auditLogs'), req.query) : reply);
 
   // ---- workflows
   app.get('/api/v1/workflows', async (req: any) => {
@@ -175,7 +191,7 @@ export async function buildApp(store: Store) {
   // ---- agents + tools
   const runTool = async (toolName: string, input: string) => {
     if (/calc/i.test(toolName)) { const m = input.match(/([\d.]+)\s*([+\-*/x×])\s*([\d.]+)/); if (!m) throw new Error('Calculator tool expects e.g. "12 * 8".'); const a = Number(m[1]), b = Number(m[3]); const r = m[2] === '+' ? a + b : m[2] === '-' ? a - b : ['*', 'x', '×'].includes(m[2]) ? a * b : a / b; return { tool: toolName, result: r, input }; }
-    if (/http/i.test(toolName)) { const url = input.trim(); const u = await assertSafeOutboundUrl(url); const r = await fetch(u, { signal: AbortSignal.timeout(10000) }); const text = await r.text(); return { tool: toolName, status: r.status, body: text.slice(0, 2000) }; }
+    if (/http/i.test(toolName)) { const url = input.trim(); const r = await safeHttpRequest(url, { timeoutMs: 10000, maxResponseBytes: 16_384 }); return { tool: toolName, status: r.status, body: r.text.slice(0, 2000) }; }
     return { tool: toolName, mode: config.demoMode ? 'demo' : 'unavailable', note: `${toolName} has no live adapter configured${config.demoMode ? ' — simulated in Demo Mode.' : '.'}`, input: input.slice(0, 200) };
   };
   app.get('/api/v1/agents', async (req: any) => paginate(await store.list('agents'), req.query));
@@ -328,7 +344,7 @@ export async function buildApp(store: Store) {
   app.post('/api/v1/executions/:id/cancel', async (req: any, reply) => {
     const ex = await store.get<any>('executions', req.params.id); if (!ex) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Execution not found' } });
     ex._cancelRequested = true;
-    if (['pending', 'running', 'waiting'].includes(ex.status)) { ex.status = 'failed'; ex.errorMessage = 'Cancelled by user.'; }
+    if (['pending', 'running', 'waiting'].includes(ex.status)) { ex.status = 'cancelled'; ex.errorMessage = 'Cancelled by user.'; }
     await store.upsert('executions', ex); broadcast('execution', { id: ex.id, status: ex.status });
     return ex;
   });
@@ -406,7 +422,7 @@ export async function buildApp(store: Store) {
     } catch {}
   }, 5000);
   tick.unref?.();
-  app.addHook('onClose', async () => { clearInterval(tick); queue.stop(); });
+  app.addHook('onClose', async () => { clearInterval(tick); await queue.stop(); });
 
   queue.start();
   return { app, queue, broadcast, sseClients };

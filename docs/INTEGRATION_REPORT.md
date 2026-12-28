@@ -47,3 +47,21 @@ encrypted credentials, audit logs, OpenAPI at `/api/openapi.json`.
   extension points (queue/storage interfaces), not yet deployed.
 - Analytics/Admin pages still show some bundled illustrative numbers; their APIs
   (`/analytics`, `/admin`) return real counts from the store.
+
+## Audit classification and follow-up
+The final report documents the previous implementation; it is not evidence that every item in the
+master prompt is complete. Current classification from source inspection:
+- **Implemented, automated-test covered:** core workflow CRUD/versions, basic execution/retry/cancel,
+  demo AI, credential encryption, API-key hashing, webhook HMAC/deduplication, and FileStore behavior.
+- **Implemented but not live-verified:** PostgreSQL store/migration, provider-backed AI and selected
+  messaging actions, schedules, and PostgreSQL queue recovery.
+- **Partially implemented or demo-only:** most catalog integrations, branching/merge/loop semantics,
+  wait/resume recovery, analytics/admin metrics, vector/embeddings, and frontend integrations.
+- **Not implemented in this checkout:** official MCP client/server management and agent tool
+  permission orchestration, reusable OAuth 2.0, complete connector registry, pgvector ingestion,
+  full IANA-timezone scheduling, and production user authentication.
+
+The latest follow-up adds production fail-closed configuration, admin bearer protection, DNS-pinned
+outbound requests with redirect/response bounds, atomic PostgreSQL job claims with expiring leases,
+and graceful queue shutdown. Those paths have unit/API coverage, but have not been verified against
+a live PostgreSQL service or external integration.
