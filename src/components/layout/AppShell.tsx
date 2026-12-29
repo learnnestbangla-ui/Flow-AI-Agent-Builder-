@@ -21,8 +21,7 @@ import {
   ShieldCheck,
   ShieldEllipsis,
   Sun,
-  X,
-} from 'lucide-react';
+  X, Server,} from 'lucide-react';
 import type { ModalType, NotificationItem, PageRoute } from '../../types/flowpro';
 import { ClayAvatar } from '../ui/ClayPrimitives';
 import { FlowProLogo } from '../ui/ServiceIcon';
@@ -47,6 +46,7 @@ const NAV_ITEMS: { route: PageRoute; label: string; icon: React.ReactNode }[] = 
   { route: 'agents', label: 'AI Agents', icon: <Bot size={18} /> },
   { route: 'nodes', label: 'Node Library', icon: <Boxes size={18} /> },
   { route: 'integrations', label: 'Integrations', icon: <Plug2 size={18} /> },
+  { route: 'mcp', label: 'MCP Servers', icon: <Server size={18} /> },
   { route: 'executions', label: 'Executions', icon: <Activity size={18} /> },
   { route: 'templates', label: 'Templates', icon: <LayoutGrid size={18} /> },
   { route: 'security', label: 'Security', icon: <ShieldCheck size={18} /> },

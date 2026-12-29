@@ -5,6 +5,7 @@ export type PageRoute =
   | 'agents'
   | 'nodes'
   | 'integrations'
+  | 'mcp'
   | 'executions'
   | 'templates'
   | 'security'

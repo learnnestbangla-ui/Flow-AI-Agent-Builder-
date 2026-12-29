@@ -2,9 +2,12 @@ import { NODE_BY_TYPE, TRIGGER_TYPES } from './nodes.js';
 import { runAi } from './ai.js';
 import { assertSafeOutboundUrl, interpolate, evalCondition } from './security.js';
 import { config } from './config.js';
+import { callConnector } from './connectors.js';
+import { callCustomApi } from './customapi.js';
+import { embedText, cosineSimilarity } from './vector.js';
 
 export interface FlowNode { id: string; type: string; position?: { x: number; y: number }; data?: Record<string, any>; config?: Record<string, any>; }
-export interface FlowEdge { id: string; source: string; target: string; sourceHandle?: string; targetHandle?: string; label?: string; }
+export interface FlowEdge { id: string; source: string; target: string; sourceHandle?: string; targetHandle?: string; label?: string; condition?: string; }
 export interface WorkflowDefinition { nodes: FlowNode[]; edges: FlowEdge[]; }
 
 export function validateWorkflow(def: WorkflowDefinition): string[] {
@@ -41,7 +44,21 @@ export function validateWorkflow(def: WorkflowDefinition): string[] {
 
 export interface ExecLog { time: string; node: string; nodeId: string; type: string; message: string; status: 'success' | 'running' | 'waiting' | 'failed'; durationMs: number; input?: unknown; output?: unknown; }
 export interface EngineResult { status: 'success' | 'failed' | 'waiting' | 'cancelled'; logs: ExecLog[]; outputData: Record<string, any>; stepsCompleted: number; totalSteps: number; errorMessage?: string; waitingOn?: string; nodeOutputs: Record<string, any>; }
-export interface EngineContext { input: Record<string, any>; isCancelled?: () => boolean; onLog?: (l: ExecLog) => void; credentials?: Record<string, string>; demoMode?: boolean; }
+export interface EngineContext {
+  input: Record<string, any>;
+  isCancelled?: () => boolean;
+  onLog?: (l: ExecLog) => void;
+  credentials?: Record<string, string>;
+  demoMode?: boolean;
+  /** Resolve an MCP tool call (serverId, toolName, args) -> result. Injected by the app layer. */
+  mcpCallTool?: (serverId: string, toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Resolve a saved custom API definition by id. */
+  getCustomApi?: (id: string) => Promise<any | null>;
+  /** Vector chunks for vector-search (injected by app layer). */
+  vectorChunks?: () => Promise<any[]>;
+  /** OAuth access token resolver for connectors. */
+  oauthToken?: (provider: string) => Promise<string | null>;
+}
 
 const nowTime = () => new Date().toTimeString().slice(0, 8);
 async function httpNode(node: FlowNode, input: any, ctx: EngineContext): Promise<any> {
@@ -144,6 +161,65 @@ export async function executeNode(node: FlowNode, input: any, ctx: EngineContext
     }
     case 'date': return { ...(input ?? {}), formatted: new Date().toISOString(), timestamp: Date.now() };
     case 'custom-passthrough': return { ...(input ?? {}), result: input ?? {}, custom: cfg.label ?? node.data?.label ?? 'Custom Node' };
+    case 'mcp-tool': {
+      const serverId = String(cfg.serverId ?? '');
+      const toolName = String(cfg.toolName ?? '');
+      if (!serverId || !toolName) throw new Error('MCP Tool node: serverId and toolName are required.');
+      if (!ctx.mcpCallTool) throw new Error('MCP Tool node: no MCP client is available in this execution context.');
+      let args: Record<string, unknown> = {};
+      if (cfg.arguments) {
+        const rendered = interpolate(String(cfg.arguments), (input ?? {}) as Record<string, unknown>);
+        try { args = JSON.parse(rendered || '{}'); } catch { throw new Error('MCP Tool node: arguments must be valid JSON.'); }
+      }
+      const result = await ctx.mcpCallTool(serverId, toolName, args);
+      return { ...(input ?? {}), result, tool: toolName, serverId };
+    }
+    case 'connector': {
+      const connectorId = String(cfg.connectorId ?? '');
+      const actionId = String(cfg.actionId ?? '');
+      if (!connectorId || !actionId) throw new Error('Connector node: connectorId and actionId are required.');
+      let connInput: Record<string, unknown> = {};
+      if (cfg.input) {
+        const rendered = interpolate(String(cfg.input), (input ?? {}) as Record<string, unknown>);
+        try { connInput = JSON.parse(rendered || '{}'); } catch { throw new Error('Connector node: input must be valid JSON.'); }
+      }
+      // Resolve credential: stored credential, env, or OAuth token.
+      let credential: string | null = ctx.credentials?.[connectorId] ?? null;
+      if (!credential && ctx.oauthToken) credential = await ctx.oauthToken(connectorId);
+      const res = await callConnector(connectorId, actionId, connInput, { credential, demoMode: ctx.demoMode ?? config.demoMode });
+      if (res.status === 'configuration-required') throw new Error(res.error);
+      if (res.status === 'unavailable') throw new Error(res.error);
+      if (res.status === 'error') throw new Error(res.error);
+      return { ...(input ?? {}), result: res.result, connector: connectorId, action: actionId, mode: res.mode };
+    }
+    case 'custom-api': {
+      const customApiId = String(cfg.customApiId ?? '');
+      if (!customApiId) throw new Error('Custom API node: customApiId is required.');
+      if (!ctx.getCustomApi) throw new Error('Custom API node: no custom API registry in this context.');
+      const def = await ctx.getCustomApi(customApiId);
+      if (!def) throw new Error(`Custom API not found: ${customApiId}`);
+      let apiInput: Record<string, unknown> = {};
+      if (cfg.input) {
+        const rendered = interpolate(String(cfg.input), (input ?? {}) as Record<string, unknown>);
+        try { apiInput = JSON.parse(rendered || '{}'); } catch { throw new Error('Custom API node: input must be valid JSON.'); }
+      }
+      const res = await callCustomApi(def, apiInput);
+      if (res.status === 'error') throw new Error(res.error);
+      return { ...(input ?? {}), result: res.data, mapped: res.mapped, statusCode: res.statusCode };
+    }
+    case 'vector-search': {
+      const query = interpolate(String(cfg.query ?? '{{$json.query}}'), (input ?? {}) as Record<string, unknown>) || String((input as any)?.query ?? '');
+      const topK = Math.min(Math.max(Number(cfg.topK ?? 5), 1), 50);
+      if (!ctx.vectorChunks) return { ...(input ?? {}), matches: [], mode: 'unavailable', note: 'Vector search requires the knowledge service (not available in this context).' };
+      const chunks = await ctx.vectorChunks();
+      const { vector } = await embedText(query);
+      const scored = chunks
+        .filter(c => !cfg.agentId || c.agentId === cfg.agentId)
+        .map(c => ({ chunk: c, score: cosineSimilarity(vector, c.embedding ?? []) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, topK);
+      return { ...(input ?? {}), matches: scored.map(s => ({ text: s.chunk.text, score: Math.round(s.score * 1000) / 1000, documentId: s.chunk.documentId })), query, count: scored.length };
+    }
     default: return input ?? {};
   }
 }
@@ -178,8 +254,16 @@ export async function runWorkflow(def: WorkflowDefinition, ctx: EngineContext): 
       const activeIns = ins.filter(e => {
         const srcOut = outputs[e.source];
         if (srcOut && typeof srcOut === 'object' && 'branch' in srcOut) {
-          const want = e.sourceHandle ?? e.label ?? 'true';
-          return String(srcOut.branch) === String(want);
+          // Branch handles may arrive as sourceHandle, edge label, or `condition`.
+          const want = e.sourceHandle ?? (e as any).label ?? (e as any).condition;
+          if (want === undefined || want === null) return true;
+          const w = String(want).toLowerCase();
+          // Editors often emit generic connection handles (e.g. "bottom-source").
+          // Those do not identify a branch, so they must not prune the edge.
+          const isBranchToken = ['true', 'false', 'yes', 'no', 'other', 'fallback', 'a', 'b', 'default'].includes(w)
+            || w === String((srcOut as any).branch).toLowerCase();
+          if (!isBranchToken) return true;
+          return w === String((srcOut as any).branch).toLowerCase();
         }
         return true;
       });
