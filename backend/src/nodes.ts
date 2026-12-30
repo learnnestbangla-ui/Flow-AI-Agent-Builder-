@@ -20,6 +20,8 @@ const HANDLERS: Record<string, string> = {
   'n-embeddings': 'embeddings', 'n-vector': 'vector', 'n-structured': 'structured',
   'n-transform-json': 'transform', 'n-code-js': 'transform',
   'n-date': 'date', 'n-custom': 'custom-passthrough',
+  // Gap-closure nodes
+  'n-mcp-tool': 'mcp-tool', 'n-connector': 'connector', 'n-custom-api': 'custom-api', 'n-vector-search': 'vector-search',
 };
 export const NODE_DEFINITIONS: NodeDefinition[] = (library as any[]).map((n) => ({
   ...n, version: '1.0.0', type: n.id, handler: HANDLERS[n.id] ?? 'metadata-only',

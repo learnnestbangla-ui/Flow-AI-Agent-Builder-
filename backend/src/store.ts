@@ -5,7 +5,10 @@ import { config } from './config.js';
 export type Collection =
   | 'workspaces' | 'workflows' | 'workflowVersions' | 'agents' | 'agentMessages'
   | 'integrations' | 'templates' | 'credentials' | 'apiKeys' | 'executions'
-  | 'webhooks' | 'webhookEvents' | 'schedules' | 'jobs' | 'auditLogs' | 'notifications';
+  | 'webhooks' | 'webhookEvents' | 'schedules' | 'jobs' | 'auditLogs' | 'notifications'
+  | 'mcpServers' | 'mcpTools' | 'mcpToolExecutions' | 'oauthConnections' | 'oauthStates'
+  | 'connectors' | 'customApis' | 'vectorDocuments' | 'vectorChunks' | 'triggers'
+  | 'triggerEvents' | 'approvals' | 'agentToolPermissions' | 'deadLetterJobs';
 
 export interface Store {
   kind: 'file' | 'postgres';
@@ -17,7 +20,7 @@ export interface Store {
 }
 
 type DB = Record<Collection, any[]>;
-const COLLECTIONS: Collection[] = ['workspaces','workflows','workflowVersions','agents','agentMessages','integrations','templates','credentials','apiKeys','executions','webhooks','webhookEvents','schedules','jobs','auditLogs','notifications'];
+const COLLECTIONS: Collection[] = ['workspaces','workflows','workflowVersions','agents','agentMessages','integrations','templates','credentials','apiKeys','executions','webhooks','webhookEvents','schedules','jobs','auditLogs','notifications','mcpServers','mcpTools','mcpToolExecutions','oauthConnections','oauthStates','connectors','customApis','vectorDocuments','vectorChunks','triggers','triggerEvents','approvals','agentToolPermissions','deadLetterJobs'];
 function emptyDb(): DB { return Object.fromEntries(COLLECTIONS.map(c => [c, []])) as unknown as DB; }
 
 export class FileStore implements Store {
@@ -29,8 +32,8 @@ export class FileStore implements Store {
       const raw = fs.readFileSync(this.file, 'utf8');
       const parsed = JSON.parse(raw);
       this.db = { ...emptyDb(), ...parsed };
-      if (!this.db.workspaces?.length) { this.db = this.seedFn(); this.persist(); }
-    } catch { this.db = this.seedFn(); this.persist(); }
+      if (!this.db.workspaces?.length) { this.db = { ...emptyDb(), ...this.seedFn() }; this.persist(); }
+    } catch { this.db = { ...emptyDb(), ...this.seedFn() }; this.persist(); }
     return this;
   }
   private persist() {
@@ -41,17 +44,19 @@ export class FileStore implements Store {
       fs.renameSync(tmp, this.file);
     } catch (e) { console.error('[store] persist failed', e); }
   }
-  async list(c: Collection) { return structuredClone(this.db[c]); }
-  async get(c: Collection, id: string) { const x = this.db[c].find((i: any) => i.id === id); return x ? structuredClone(x) : null; }
+  /** Ensure a collection bucket exists (guards stores seeded before a collection was added). */
+  private col(c: Collection): any[] { return (this.db[c] ??= []); }
+  async list(c: Collection) { return structuredClone(this.col(c)); }
+  async get(c: Collection, id: string) { const x = this.col(c).find((i: any) => i.id === id); return x ? structuredClone(x) : null; }
   async upsert(c: Collection, obj: any) {
-    const i = this.db[c].findIndex((x: any) => x.id === obj.id);
+    const i = this.col(c).findIndex((x: any) => x.id === obj.id);
     const copy = structuredClone(obj);
     if (i >= 0) this.db[c][i] = copy; else this.db[c].unshift(copy);
     this.persist(); return copy;
   }
   async remove(c: Collection, id: string) {
-    const before = this.db[c].length;
-    this.db[c] = this.db[c].filter((x: any) => x.id !== id);
+    const before = this.col(c).length;
+    this.db[c] = this.col(c).filter((x: any) => x.id !== id);
     const ok = this.db[c].length !== before; if (ok) this.persist(); return ok;
   }
   async reset(seed: () => Record<string, any[]>) { this.db = { ...emptyDb(), ...(seed() as DB) }; this.persist(); }
@@ -69,6 +74,12 @@ const PG_TABLE: Record<Collection, string> = {
   templates: 'templates', credentials: 'encrypted_credentials', apiKeys: 'api_keys',
   executions: 'executions', webhooks: 'webhooks', webhookEvents: 'webhook_events',
   schedules: 'schedules', jobs: 'execution_queue', auditLogs: 'audit_logs', notifications: 'activity_events',
+  mcpServers: 'mcp_servers', mcpTools: 'mcp_tools', mcpToolExecutions: 'mcp_tool_executions',
+  oauthConnections: 'oauth_connections', oauthStates: 'oauth_states',
+  connectors: 'connectors', customApis: 'custom_apis',
+  vectorDocuments: 'vector_documents', vectorChunks: 'vector_chunks',
+  triggers: 'triggers', triggerEvents: 'trigger_events', approvals: 'approvals',
+  agentToolPermissions: 'agent_tool_permissions', deadLetterJobs: 'dead_letter_jobs',
 };
 export class PgStore implements Store {
   kind = 'postgres' as const;

@@ -942,5 +942,147 @@
       }
     ],
     "custom": true
+  },
+  {
+    "id": "n-mcp-tool",
+    "name": "MCP Tool",
+    "subtitle": "Call an MCP server tool",
+    "category": "actions",
+    "iconKey": "mcp",
+    "color": "#8950F5",
+    "bg": "#F0E9FF",
+    "description": "Invoke a tool exposed by a connected MCP server (Streamable HTTP). Tool schemas are validated before invocation; sensitive tools can require approval.",
+    "inputs": [
+      "input"
+    ],
+    "outputs": [
+      "result"
+    ],
+    "configFields": [
+      {
+        "key": "serverId",
+        "label": "MCP Server",
+        "type": "text",
+        "defaultValue": ""
+      },
+      {
+        "key": "toolName",
+        "label": "Tool Name",
+        "type": "text",
+        "defaultValue": ""
+      },
+      {
+        "key": "arguments",
+        "label": "Arguments (JSON)",
+        "type": "textarea",
+        "defaultValue": "{}"
+      }
+    ],
+    "favorite": true,
+    "recent": true
+  },
+  {
+    "id": "n-connector",
+    "name": "Connector Action",
+    "subtitle": "Real provider API action",
+    "category": "actions",
+    "iconKey": "plug",
+    "color": "#438CEB",
+    "bg": "#EBF3FE",
+    "description": "Run a real action against a provider API (Gmail, Sheets, Slack, GitHub, Notion, Shopify, and more). Returns configuration-required when the provider is not connected.",
+    "inputs": [
+      "input"
+    ],
+    "outputs": [
+      "result"
+    ],
+    "configFields": [
+      {
+        "key": "connectorId",
+        "label": "Connector",
+        "type": "text",
+        "defaultValue": "telegram"
+      },
+      {
+        "key": "actionId",
+        "label": "Action",
+        "type": "text",
+        "defaultValue": "send-message"
+      },
+      {
+        "key": "input",
+        "label": "Input (JSON)",
+        "type": "textarea",
+        "defaultValue": "{}"
+      }
+    ],
+    "favorite": true,
+    "recent": true
+  },
+  {
+    "id": "n-custom-api",
+    "name": "Custom API Call",
+    "subtitle": "Call a saved custom API",
+    "category": "actions",
+    "iconKey": "http",
+    "color": "#39B980",
+    "bg": "#E8F8F0",
+    "description": "Execute a saved Custom API Builder definition (base URL, method, headers, auth, retries, response mapping).",
+    "inputs": [
+      "input"
+    ],
+    "outputs": [
+      "result"
+    ],
+    "configFields": [
+      {
+        "key": "customApiId",
+        "label": "Custom API",
+        "type": "text",
+        "defaultValue": ""
+      },
+      {
+        "key": "input",
+        "label": "Input (JSON)",
+        "type": "textarea",
+        "defaultValue": "{}"
+      }
+    ]
+  },
+  {
+    "id": "n-vector-search",
+    "name": "Vector Search",
+    "subtitle": "Semantic knowledge search",
+    "category": "ai",
+    "iconKey": "vector",
+    "color": "#D97757",
+    "bg": "#FBEEE9",
+    "description": "Similarity-search the Vector Knowledge base (pgvector when available, JSONB/FileStore fallback otherwise \u2014 honestly labelled).",
+    "inputs": [
+      "query"
+    ],
+    "outputs": [
+      "matches"
+    ],
+    "configFields": [
+      {
+        "key": "query",
+        "label": "Query",
+        "type": "text",
+        "defaultValue": "{{$json.query}}"
+      },
+      {
+        "key": "topK",
+        "label": "Top K",
+        "type": "text",
+        "defaultValue": "5"
+      },
+      {
+        "key": "agentId",
+        "label": "Agent (optional)",
+        "type": "text",
+        "defaultValue": ""
+      }
+    ]
   }
 ]

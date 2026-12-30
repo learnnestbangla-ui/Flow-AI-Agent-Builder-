@@ -24,6 +24,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { DrawingWorkspacePage } from './pages/DrawingWorkspacePage';
 import { ExecutionsPage } from './pages/ExecutionsPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
+import { McpServerPage } from './pages/McpServerPage';
 import { NodeLibraryPage } from './pages/NodeLibraryPage';
 import { SecurityPage } from './pages/SecurityPage';
 import {
@@ -311,6 +312,8 @@ export default function App() {
         return <NodeLibraryPage onNavigate={setRoute} onToast={showToast} />;
       case 'integrations':
         return <IntegrationsPage integrations={integrations} onOpenModal={setModal} />;
+      case 'mcp':
+        return <McpServerPage agents={agents} onToast={showToast} />;
       case 'executions':
         return <ExecutionsPage executions={executions} onOpenModal={setModal} />;
       case 'templates':

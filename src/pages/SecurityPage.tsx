@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   KeyRound,
@@ -10,6 +10,11 @@ import {
 import type { ApiKeyItem, IntegrationItem, ModalType } from '../types/flowpro';
 import { ClaySegmented, ClayToggle } from '../components/ui/ClayPrimitives';
 import { ServiceIcon } from '../components/ui/ServiceIcon';
+import {
+  listOAuthConnections, listOAuthProviders, startOAuth,
+  revokeOAuthConnection, deleteOAuthConnection,
+  type OAuthConnectionItem, type OAuthProviderItem,
+} from '../services/api';
 
 interface SecurityPageProps {
   apiKeys: ApiKeyItem[];
@@ -35,6 +40,37 @@ export function SecurityPage({
   });
 
   const connectedApps = integrations.filter((i) => i.connected);
+
+  const [oauthConnections, setOauthConnections] = useState<OAuthConnectionItem[]>([]);
+  const [oauthProviders, setOauthProviders] = useState<OAuthProviderItem[]>([]);
+  const [oauthBusy, setOauthBusy] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+
+  const loadOAuth = useCallback(async () => {
+    try {
+      const [conns, provs] = await Promise.all([listOAuthConnections(), listOAuthProviders()]);
+      setOauthConnections(conns);
+      setOauthProviders(provs);
+      setOauthError(null);
+    } catch (e) {
+      setOauthError((e as Error).message || 'Backend unreachable — showing no OAuth connections.');
+    }
+  }, []);
+  useEffect(() => { void loadOAuth(); }, [loadOAuth]);
+
+  const beginOAuth = async (provider: string) => {
+    setOauthBusy(provider); setOauthError(null);
+    try {
+      const r = await startOAuth(provider, { redirectUri: `${window.location.origin}/api/v1/oauth/callback` });
+      // The authorization URL comes from the backend; tokens never transit the browser.
+      window.open(r.url, '_blank', 'noopener,noreferrer');
+      onToast(`Redirecting to ${provider} consent screen`, 'info');
+      await loadOAuth();
+    } catch (e) {
+      setOauthError((e as Error).message);
+      onToast((e as Error).message, 'error');
+    } finally { setOauthBusy(null); }
+  };
 
   return (
     <div className="space-y-6">
@@ -125,21 +161,63 @@ export function SecurityPage({
       ) : null}
 
       {tab === 'oauth' ? (
-        <section className="clay-card p-5 sm:p-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {connectedApps.map((app) => (
-            <div key={app.id} className="clay-inset p-4 rounded-2xl flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="clay-icon-tile w-10 h-10 flex items-center justify-center shrink-0" style={{ backgroundColor: app.bg }}>
-                  <ServiceIcon iconKey={app.iconKey} size={20} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold truncate">{app.name}</p>
-                  <p className="text-[11px] text-[#92909D] truncate">{app.accountLabel ?? 'Connected'}</p>
-                </div>
+        <section className="space-y-4">
+          {oauthError && (
+            <div className="clay-card p-4 text-xs font-bold text-[#A33A3A] dark:text-[#FCA5A5]">{oauthError}</div>
+          )}
+          <div className="clay-card p-5 sm:p-6">
+            <h2 className="text-sm font-extrabold mb-1">Active OAuth Connections</h2>
+            <p className="text-[11px] text-[#92909D] mb-4">Access and refresh tokens are encrypted at rest (AES-256-GCM) and are never sent to the browser.</p>
+            {!oauthConnections.length ? (
+              <p className="text-xs text-[#92909D]">No live OAuth connections yet. Configure provider credentials in the backend .env, then connect below.</p>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {oauthConnections.map((c) => (
+                  <div key={c.id} className="clay-inset p-4 rounded-2xl flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="clay-icon-tile w-10 h-10 flex items-center justify-center shrink-0 bg-white/85 dark:bg-[#2E2552]">
+                        <Lock size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold truncate">{c.provider}</p>
+                        <p className="text-[11px] text-[#92909D] truncate">{c.accountLabel ?? (c.scopes ?? []).join(' ') ?? c.status}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`text-[11px] font-bold ${c.status === 'connected' ? 'text-[#269E6B]' : 'text-[#C77700]'}`}>{c.status}</span>
+                      <button type="button" onClick={async () => { await revokeOAuthConnection(c.id).catch((e) => onToast((e as Error).message, 'error')); void loadOAuth(); }} className="text-[11px] font-bold text-[#A33A3A] cursor-pointer">Revoke</button>
+                      <button type="button" onClick={async () => { await deleteOAuthConnection(c.id).catch((e) => onToast((e as Error).message, 'error')); void loadOAuth(); }} className="cursor-pointer text-[#A33A3A]"><Trash2 size={14} /></button>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <span className="text-[11px] font-bold text-[#269E6B] shrink-0">Active</span>
-            </div>
-          ))}
+            )}
+          </div>
+          <div className="clay-card p-5 sm:p-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {oauthProviders.map((p) => (
+              <div key={p.id} className="clay-inset p-4 rounded-2xl flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="clay-icon-tile w-10 h-10 flex items-center justify-center shrink-0 bg-white/85 dark:bg-[#2E2552]">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold truncate">{p.name}</p>
+                    <p className="text-[11px] text-[#92909D] truncate">
+                      {p.configured ? (p.pkce ? 'Configured · PKCE' : 'Configured') : 'Client credentials missing'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!p.configured || oauthBusy === p.id}
+                  onClick={() => void beginOAuth(p.id)}
+                  className="clay-btn-secondary px-3 py-1.5 text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {oauthBusy === p.id ? 'Starting…' : 'Connect'}
+                </button>
+              </div>
+            ))}
+          </div>
         </section>
       ) : null}
 

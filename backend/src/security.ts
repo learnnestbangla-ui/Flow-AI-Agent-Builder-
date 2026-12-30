@@ -51,8 +51,23 @@ export function interpolate(template: string, ctx: Record<string, unknown>): str
   });
 }
 /** Safe condition subset: `$json.field == value`, `!=`, `>`, `<`, `>=`, `<=`, bare truthy path. No eval. */
+/** Compare with numeric coercion so "10" > 5 behaves as a number test. */
+function compare(left: unknown, right: unknown, op: '>' | '<' | '>=' | '<='): boolean {
+  const ln = typeof left === 'number' ? left : (typeof left === 'string' && left.trim() !== '' && !Number.isNaN(Number(left)) ? Number(left) : undefined);
+  const rn = typeof right === 'number' ? right : (typeof right === 'string' && right.trim() !== '' && !Number.isNaN(Number(right)) ? Number(right) : undefined);
+  const a = ln !== undefined ? ln : left as any;
+  const b = rn !== undefined ? rn : right as any;
+  if (typeof a !== 'number' || typeof b !== 'number') return false; // non-numeric ordering is not supported
+  switch (op) { case '>': return a > b; case '<': return a < b; case '>=': return a >= b; case '<=': return a <= b; }
+}
+
 export function evalCondition(expr: string, ctx: Record<string, unknown>): boolean {
-  const trimmed = expr.trim().replace(/^\{\{/, '').replace(/\}\}$/, '').trim();
+  // Normalise both accepted forms:
+  //   "$json.priority == \"high\""  and  "{{$json.priority}} == \"high\""
+  // (the latter is what the workflow UI writes into node config).
+  const unwrapped = expr.trim().replace(/^\{\{\s*(.+?)\s*\}\}$/s, '$1');
+  const templated = unwrapped.replace(/\{\{\s*(\$json\.[A-Za-z0-9_.]+)\s*\}\}/g, '$1');
+  const trimmed = templated.replace(/===/g, '==').replace(/!==/g, '!='.trim()).trim();
   const m = trimmed.match(/^\$json\.([A-Za-z0-9_.]+)\s*(==|!=|>=|<=|>|<)?\s*(.*)$/);
   if (!m) return false;
   const pathKey = m[1], op = m[2];
@@ -65,10 +80,10 @@ export function evalCondition(expr: string, ctx: Record<string, unknown>): boole
   switch (op) {
     case '==': return left == right; // eslint-disable-line eqeqeq
     case '!=': return left != right; // eslint-disable-line eqeqeq
-    case '>': return (left as number) > (right as number);
-    case '<': return (left as number) < (right as number);
-    case '>=': return (left as number) >= (right as number);
-    case '<=': return (left as number) <= (right as number);
+    case '>': return compare(left, right, '>');
+    case '<': return compare(left, right, '<');
+    case '>=': return compare(left, right, '>=');
+    case '<=': return compare(left, right, '<=');
     default: return false;
   }
 }

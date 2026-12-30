@@ -102,3 +102,149 @@ export function subscribeEvents(onExecution: () => void): () => void {
     return () => { es.removeEventListener('execution', handler); es.close(); };
   } catch { return () => {}; }
 }
+
+/* ============================================================================
+ * Gap-closure subsystems: MCP, OAuth, connectors, custom APIs, vector
+ * knowledge, triggers, approvals, agent tool permissions.
+ * Credentials are never sent to or returned from the browser in plaintext —
+ * the backend stores ciphertext and returns masked previews only.
+ * ==========================================================================*/
+
+export interface McpServerItem {
+  id: string; name: string; description?: string; transport: 'streamable-http' | 'stdio';
+  url?: string; command?: string; args?: string[]; status: string; lastError?: string;
+  auth?: { type: string; configured?: boolean; masked?: string }; authConfigured?: boolean;
+  capabilities?: { tools?: boolean; resources?: boolean; prompts?: boolean };
+  lastConnectedAt?: string; createdAt?: string; updatedAt?: string;
+}
+export interface McpToolItem {
+  id: string; serverId: string; name: string; description?: string;
+  inputSchema?: Record<string, unknown>; enabled: boolean; requiresApproval: boolean;
+}
+export interface OAuthProviderItem {
+  id: string; name: string; pkce: boolean; configured: boolean; requiresShop?: boolean;
+  scopes: Record<string, string>; defaultScopes: string[];
+}
+export interface OAuthConnectionItem {
+  id: string; provider: string; status: string; scopes?: string[]; accountLabel?: string;
+  expiresAt?: string; accessTokenMasked?: string; hasRefreshToken?: boolean; createdAt?: string;
+}
+export interface ConnectorItem {
+  id: string; name: string; category?: string; iconKey?: string; color?: string; bg?: string;
+  authType?: string; oauthProvider?: string; live?: boolean; actions?: { id: string; name: string; method: string; path: string }[];
+}
+export interface CustomApiItem {
+  id: string; name: string; description?: string; baseUrl: string; endpoint: string;
+  method: string; headers?: Record<string, string>; queryParams?: Record<string, string>;
+  bodyType?: string; body?: string; authType?: string; authKeyName?: string;
+  authConfigured?: boolean; authMasked?: string; timeoutMs?: number; retryCount?: number;
+  responseMapping?: Record<string, string>; createdAt?: string; updatedAt?: string;
+}
+export interface KnowledgeDocumentItem {
+  id: string; name: string; mimeType?: string; status: string; chunkCount: number;
+  error?: string; embeddingDim?: number; createdAt?: string;
+}
+export interface TriggerItem {
+  id: string; name: string; kind: string; event: string; workflowId?: string; status: string;
+  cursor?: string; pollingIntervalMs?: number; lastPolledAt?: string; lastEventAt?: string; lastError?: string;
+}
+export interface ApprovalItem {
+  id: string; agentId: string; toolId: string; toolName: string; status: string;
+  args?: Record<string, unknown>; expiresAt: string; createdAt: string; decidedAt?: string; consumedAt?: string;
+}
+export interface AgentToolPermissionItem {
+  id: string; agentId: string; toolId: string; enabled: boolean; requiresApproval: boolean;
+}
+
+/** MCP server management (Tasks 1 & 2). */
+export const listMcpServers = async () => unwrapList(await req<any>('/api/v1/mcp/servers')) as McpServerItem[];
+export const createMcpServer = (body: Partial<McpServerItem> & { auth?: any }) =>
+  req<McpServerItem>('/api/v1/mcp/servers', { method: 'POST', body: JSON.stringify(body) });
+export const updateMcpServer = (id: string, body: any) =>
+  req<McpServerItem>(`/api/v1/mcp/servers/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+export const deleteMcpServer = (id: string) => req(`/api/v1/mcp/servers/${id}`, { method: 'DELETE' });
+export const connectMcpServer = (id: string) => req<any>(`/api/v1/mcp/servers/${id}/connect`, { method: 'POST', body: '{}' });
+export const disconnectMcpServer = (id: string) => req<McpServerItem>(`/api/v1/mcp/servers/${id}/disconnect`, { method: 'POST', body: '{}' });
+export const reconnectMcpServer = (id: string) => req<any>(`/api/v1/mcp/servers/${id}/reconnect`, { method: 'POST', body: '{}' });
+export const testMcpServer = (id: string) => req<any>(`/api/v1/mcp/servers/${id}/test`, { method: 'POST', body: '{}' });
+export const listMcpTools = async (serverId: string) => unwrapList(await req<any>(`/api/v1/mcp/servers/${serverId}/tools`)) as McpToolItem[];
+export const listMcpResources = (serverId: string) => req<any[]>(`/api/v1/mcp/servers/${serverId}/resources`);
+export const listMcpPrompts = (serverId: string) => req<any[]>(`/api/v1/mcp/servers/${serverId}/prompts`);
+export const patchMcpTool = (toolId: string, body: { enabled?: boolean; requiresApproval?: boolean }) =>
+  req<McpToolItem>(`/api/v1/mcp/tools/${toolId}`, { method: 'PATCH', body: JSON.stringify(body) });
+export const callMcpTool = (serverId: string, toolName: string, args: Record<string, unknown>, agentId?: string) =>
+  req<any>(`/api/v1/mcp/servers/${serverId}/tools/${encodeURIComponent(toolName)}/call`, { method: 'POST', body: JSON.stringify({ arguments: args, agentId }) });
+export const listMcpExecutions = async (q: Record<string, string> = {}) => {
+  const qs = new URLSearchParams({ limit: '50', ...q }).toString();
+  return unwrapList(await req<any>(`/api/v1/mcp/tool-executions?${qs}`));
+};
+
+/** OAuth (Task 5). Tokens never reach the browser. */
+export const listOAuthProviders = async () => unwrapList(await req<any>('/api/v1/oauth/providers')) as OAuthProviderItem[];
+export const startOAuth = (provider: string, opts: { redirectUri?: string; scopes?: string[]; shop?: string } = {}) =>
+  req<{ url: string; state: string; expiresAt: string }>('/api/v1/oauth/authorize', { method: 'POST', body: JSON.stringify({ provider, ...opts }) });
+export const listOAuthConnections = async () => unwrapList(await req<any>('/api/v1/oauth/connections')) as OAuthConnectionItem[];
+export const refreshOAuthConnection = (id: string) => req<OAuthConnectionItem>(`/api/v1/oauth/connections/${id}/refresh`, { method: 'POST', body: '{}' });
+export const revokeOAuthConnection = (id: string) => req<OAuthConnectionItem>(`/api/v1/oauth/connections/${id}/revoke`, { method: 'POST', body: '{}' });
+export const testOAuthConnection = (id: string) => req<any>(`/api/v1/oauth/connections/${id}/test`, { method: 'POST', body: '{}' });
+export const deleteOAuthConnection = (id: string) => req(`/api/v1/oauth/connections/${id}`, { method: 'DELETE' });
+
+/** Connectors (Task 6). */
+export const listConnectors = async () => unwrapList(await req<any>('/api/v1/connectors')) as ConnectorItem[];
+export const callConnectorAction = (id: string, actionId: string, input: Record<string, unknown> = {}) =>
+  req<any>(`/api/v1/connectors/${id}/actions/${encodeURIComponent(actionId)}/call`, { method: 'POST', body: JSON.stringify({ input }) });
+export const testConnectorConnection = (id: string) => req<any>(`/api/v1/connectors/${id}/test`, { method: 'POST', body: '{}' });
+
+/** Custom API Builder (Task 8). */
+export const listCustomApis = async () => unwrapList(await req<any>('/api/v1/custom-apis')) as CustomApiItem[];
+export const createCustomApi = (body: Partial<CustomApiItem> & { authSecret?: string }) =>
+  req<CustomApiItem>('/api/v1/custom-apis', { method: 'POST', body: JSON.stringify(body) });
+export const updateCustomApi = (id: string, body: any) =>
+  req<CustomApiItem>(`/api/v1/custom-apis/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+export const deleteCustomApi = (id: string) => req(`/api/v1/custom-apis/${id}`, { method: 'DELETE' });
+export const testCustomApi = (id: string, input: Record<string, unknown> = {}) =>
+  req<any>(`/api/v1/custom-apis/${id}/test`, { method: 'POST', body: JSON.stringify({ input }) });
+
+/** Vector knowledge (Task 9). */
+export const knowledgeBackend = () => req<{ backend: string; detail: string }>('/api/v1/knowledge/backend');
+export const listKnowledgeDocuments = async () => unwrapList(await req<any>('/api/v1/knowledge/documents?limit=100')) as KnowledgeDocumentItem[];
+export const uploadKnowledgeDocument = (body: { name: string; mimeType: string; content?: string; contentBase64?: string; agentId?: string; metadata?: Record<string, unknown> }) =>
+  req<KnowledgeDocumentItem>('/api/v1/knowledge/documents', { method: 'POST', body: JSON.stringify(body) });
+export const reindexKnowledgeDocument = (id: string) => req<KnowledgeDocumentItem>(`/api/v1/knowledge/documents/${id}/reindex`, { method: 'POST', body: '{}' });
+export const deleteKnowledgeDocument = (id: string) => req(`/api/v1/knowledge/documents/${id}`, { method: 'DELETE' });
+export const searchKnowledge = (query: string, opts: { topK?: number; agentId?: string; metadataFilter?: Record<string, unknown> } = {}) =>
+  req<{ query: string; backend: string; backendDetail: string; hits: { text: string; score: number; documentId: string }[] }>('/api/v1/knowledge/search', { method: 'POST', body: JSON.stringify({ query, ...opts }) });
+
+/** Triggers (Task 7). */
+export const listTriggerEvents = async () => unwrapList(await req<any>('/api/v1/triggers/events'));
+export const listTriggers = async () => unwrapList(await req<any>('/api/v1/triggers')) as TriggerItem[];
+export const createTrigger = (body: any) => req<TriggerItem>('/api/v1/triggers', { method: 'POST', body: JSON.stringify(body) });
+export const activateTrigger = (id: string) => req<TriggerItem>(`/api/v1/triggers/${id}/activate`, { method: 'POST', body: '{}' });
+export const deactivateTrigger = (id: string) => req<TriggerItem>(`/api/v1/triggers/${id}/deactivate`, { method: 'POST', body: '{}' });
+export const pollTriggerNow = (id: string) => req<any>(`/api/v1/triggers/${id}/poll`, { method: 'POST', body: '{}' });
+export const deleteTrigger = (id: string) => req(`/api/v1/triggers/${id}`, { method: 'DELETE' });
+export const listTriggerEventsFor = async (id: string) => unwrapList(await req<any>(`/api/v1/triggers/${id}/events`));
+
+/** Human approvals (Task 4). */
+export const listApprovals = async (q: Record<string, string> = {}) => {
+  const qs = new URLSearchParams({ limit: '50', ...q }).toString();
+  return unwrapList(await req<any>(`/api/v1/approvals?${qs}`)) as ApprovalItem[];
+};
+export const requestApproval = (body: { agentId: string; toolId: string; toolName: string; args?: Record<string, unknown> }) =>
+  req<ApprovalItem & { token?: string }>('/api/v1/approvals', { method: 'POST', body: JSON.stringify(body) });
+export const approveApproval = (id: string) => req<ApprovalItem>(`/api/v1/approvals/${id}/approve`, { method: 'POST', body: '{}' });
+export const rejectApproval = (id: string) => req<ApprovalItem>(`/api/v1/approvals/${id}/reject`, { method: 'POST', body: '{}' });
+export const consumeApproval = (id: string, token: string, agentId: string, toolId: string) =>
+  req<any>(`/api/v1/approvals/${id}/consume`, { method: 'POST', body: JSON.stringify({ token, agentId, toolId }) });
+
+/** Agent tool permissions + MCP orchestration (Task 3). */
+export const listAgentToolPermissions = async (agentId: string) =>
+  unwrapList(await req<any>(`/api/v1/agents/${agentId}/tool-permissions`)) as AgentToolPermissionItem[];
+export const grantAgentTool = (agentId: string, body: { toolId: string; enabled?: boolean; requiresApproval?: boolean }) =>
+  req<AgentToolPermissionItem>(`/api/v1/agents/${agentId}/tool-permissions`, { method: 'POST', body: JSON.stringify(body) });
+export const revokeAgentTool = (agentId: string, permId: string) =>
+  req(`/api/v1/agents/${agentId}/tool-permissions/${permId}`, { method: 'DELETE' });
+export const listAgentApprovedTools = (agentId: string) => req<any[]>(`/api/v1/agents/${agentId}/approved-tools`);
+export const orchestrateAgent = (agentId: string, prompt: string, opts: { maxToolCalls?: number } = {}) =>
+  req<{ text: string; mode: string; provider: string; toolCalls: any[]; stoppedReason: string }>(
+    `/api/v1/agents/${agentId}/orchestrate`, { method: 'POST', body: JSON.stringify({ prompt, ...opts }) });
